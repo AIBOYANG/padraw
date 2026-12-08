@@ -1,0 +1,13 @@
+# macOS
+.DS_Store
+
+# Xcode per-user state
+xcuserdata/
+
+# Build output
+DerivedData/
+.build/
+
+# Agent scratch trails & local overrides
+.audit/
+.claude/pstack-models.md

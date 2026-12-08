@@ -1,0 +1,867 @@
+#!/usr/bin/env python3
+"""Drive and inspect the real Padraw.app macOS menu bar app for verification.
+
+Safety & isolation contract:
+- Padraw is a single-instance macOS menu bar app sharing the login session's
+  global Carbon hotkey, general pasteboard, and UserDefaults domain
+  (com.yangyuxuan.padraw).
+- `launch` REFUSES to start if another Padraw process is already running; it
+  never kills by process name and never disturbs an existing user session.
+- `launch` backs up com.yangyuxuan.padraw defaults and seeds an isolated
+  archive folder under /tmp/padraw-verify-<run-id>/archive.
+- `cleanup` kills ONLY the exact PID recorded by `launch`, restores backed-up
+  defaults and clipboard text (if captured), and deletes scratch state while
+  PRESERVING /tmp/padraw-verify-<run-id>/evidence.
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import json
+import os
+import pathlib
+import plistlib
+import re
+import shutil
+import signal
+import struct
+import subprocess
+import sys
+import time
+import zlib
+
+REPO_ROOT = pathlib.Path(__file__).resolve().parents[4]
+VERIFY_DERIVED = REPO_ROOT / ".build" / "verify"
+APP_BUNDLE = VERIFY_DERIVED / "Build" / "Products" / "Debug" / "Padraw.app"
+APP_BINARY = APP_BUNDLE / "Contents" / "MacOS" / "Padraw"
+INSTALLED_APP = pathlib.Path("/Applications/Padraw.app")
+LSREGISTER = pathlib.Path(
+    "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+)
+DEFAULTS_DOMAIN = "com.yangyuxuan.padraw"
+SETTINGS_KEY = "com.yangyuxuan.padraw.settings"
+DISMISSAL_BUTTON_NAMES = frozenset({"放弃", "关闭"})
+
+
+def restore_launch_services_registration() -> None:
+    """Unregister the throwaway verify bundle and re-register /Applications/Padraw.app.
+
+    Prevents ad-hoc Debug verify builds from hijacking macOS Screen Recording TCC
+    bundle resolution away from /Applications/Padraw.app.
+    """
+    if not LSREGISTER.exists():
+        return
+    if APP_BUNDLE.exists():
+        run_cmd([str(LSREGISTER), "-u", str(APP_BUNDLE)], check=False)
+    if INSTALLED_APP.is_dir():
+        run_cmd([str(LSREGISTER), "-f", "-R", "-trusted", str(INSTALLED_APP)], check=False)
+
+
+def run_root(run_id: str) -> pathlib.Path:
+    return pathlib.Path("/tmp") / f"padraw-verify-{run_id}"
+
+
+def state_file(run_id: str) -> pathlib.Path:
+    return run_root(run_id) / "scratch" / "run-state.json"
+
+
+def evidence_dir(run_id: str) -> pathlib.Path:
+    return run_root(run_id) / "evidence"
+
+
+def archive_dir(run_id: str) -> pathlib.Path:
+    return run_root(run_id) / "archive"
+
+
+def run_cmd(cmd: list[str], *, check: bool = True, capture: bool = True, input_text: str | None = None) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        cmd,
+        check=check,
+        text=True,
+        input=input_text,
+        stdout=subprocess.PIPE if capture else None,
+        stderr=subprocess.PIPE if capture else None,
+    )
+
+
+def list_padraw_processes() -> list[tuple[int, str]]:
+    proc = run_cmd(["ps", "-Ao", "pid=,command="], check=True)
+    matches: list[tuple[int, str]] = []
+    for line in proc.stdout.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        parts = line.split(None, 1)
+        if len(parts) != 2:
+            continue
+        pid_str, command = parts
+        if "/Padraw.app/Contents/MacOS/Padraw" in command:
+            matches.append((int(pid_str), command))
+    return matches
+
+
+def pid_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
+def read_settings_from_defaults() -> dict | None:
+    proc = run_cmd(["defaults", "export", DEFAULTS_DOMAIN, "-"], check=False)
+    if proc.returncode != 0 or not proc.stdout.strip():
+        return None
+    try:
+        plist_data = plistlib.loads(proc.stdout.encode("utf-8"))
+        raw = plist_data.get(SETTINGS_KEY)
+        if isinstance(raw, bytes):
+            return json.loads(raw.decode("utf-8"))
+    except Exception:
+        return None
+    return None
+
+
+def write_settings_to_defaults(settings_obj: dict) -> None:
+    raw_hex = json.dumps(settings_obj, separators=(",", ":")).encode("utf-8").hex()
+    run_cmd(["defaults", "write", DEFAULTS_DOMAIN, SETTINGS_KEY, "-data", raw_hex], check=True)
+
+
+def query_menubar_status_item() -> tuple[bool, str]:
+    script = 'tell application "System Events" to tell process "Padraw" to get {unix id, description of every menu bar item of menu bar 2}'
+    proc = run_cmd(["osascript", "-e", script], check=False)
+    if proc.returncode == 0 and proc.stdout.strip():
+        return True, proc.stdout.strip()
+    return False, (proc.stderr or proc.stdout).strip()
+
+
+def dump_ax_tree() -> str:
+    script = """
+tell application "System Events"
+    tell process "Padraw"
+        set outLines to {}
+        set end of outLines to "PID: " & (unix id as string)
+        try
+            set mbItems to description of every menu bar item of menu bar 2
+            set end of outLines to "MenuBar2Items: " & (mbItems as string)
+        on error errMsg
+            set end of outLines to "MenuBar2Error: " & errMsg
+        end try
+        set winList to every window
+        set end of outLines to "WindowCount: " & (count of winList)
+        repeat with idx from 1 to count of winList
+            set w to item idx of winList
+            set wName to ""
+            try
+                set wName to name of w as string
+            end try
+            set wPos to ""
+            set wSize to ""
+            try
+                set wPos to (position of w) as string
+                set wSize to (size of w) as string
+            end try
+            set end of outLines to "Window[" & idx & "] name=" & wName & " pos=" & wPos & " size=" & wSize
+            try
+                set elems to entire contents of w
+                repeat with e in elems
+                    set r to ""
+                    set t to ""
+                    set d to ""
+                    set v to ""
+                    set en to ""
+                    try
+                        set r to role of e as string
+                    end try
+                    try
+                        set t to title of e as string
+                    end try
+                    try
+                        set d to description of e as string
+                    end try
+                    try
+                        set v to value of e as string
+                    end try
+                    try
+                        set en to enabled of e as string
+                    end try
+                    if r is in {"AXButton", "AXCheckBox", "AXPopUpButton", "AXMenuButton", "AXStaticText", "AXRadioButton", "AXGroup"} then
+                        if t is not "" or d is not "" or v is not "" then
+                            set end of outLines to "  - " & r & " title=" & t & " desc=" & d & " val=" & v & " enabled=" & en
+                        end if
+                    end if
+                end repeat
+            on error errMsg
+                set end of outLines to "  (entire contents error: " & errMsg & ")"
+            end try
+        end repeat
+        set AppleScript's text item delimiters to linefeed
+        return outLines as string
+    end tell
+end tell
+"""
+    proc = run_cmd(["osascript", "-e", script], check=False)
+    return proc.stdout if proc.returncode == 0 else f"AX_ERROR: {proc.stderr.strip()}"
+
+
+def clipboard_info() -> dict:
+    script = """
+use framework "AppKit"
+set pb to current application's NSPasteboard's generalPasteboard()
+set pngData to pb's dataForType:(current application's NSPasteboardTypePNG)
+set txt to pb's stringForType:(current application's NSPasteboardTypeString)
+set hasPng to (pngData is not missing value)
+set pngLen to 0
+if hasPng then
+    set pngLen to (pngData's |length|()) as integer
+end if
+set txtOut to ""
+if txt is not missing value then
+    set txtOut to txt as text
+end if
+return (hasPng as text) & "|" & (pngLen as text) & "|" & txtOut
+"""
+    proc = run_cmd(["osascript", "-e", script], check=True)
+    raw = proc.stdout.rstrip("\n")
+    parts = raw.split("|", 2)
+    has_png = parts[0].strip().lower() == "true"
+    png_bytes = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 0
+    text_val = parts[2] if len(parts) > 2 else ""
+    return {"hasPNG": has_png, "pngBytes": png_bytes, "text": text_val}
+
+
+def png_dimensions(path: pathlib.Path) -> tuple[int, int] | None:
+    data = path.read_bytes()
+    if len(data) < 24 or data[:8] != b"\x89PNG\r\n\x1a\n":
+        return None
+    w, h = struct.unpack(">II", data[16:24])
+    return (w, h)
+
+
+def make_test_png(path: pathlib.Path, width: int = 160, height: int = 120) -> None:
+    """Create a deterministic solid-blue PNG with a red center square using stdlib only."""
+    raw = bytearray()
+    for y in range(height):
+        raw.append(0)
+        for x in range(width):
+            if 40 <= x < 120 and 30 <= y < 90:
+                raw.extend((220, 50, 50, 255))
+            else:
+                raw.extend((40, 120, 220, 255))
+
+    def chunk(tag: bytes, payload: bytes) -> bytes:
+        return struct.pack(">I", len(payload)) + tag + payload + struct.pack(">I", zlib.crc32(tag + payload) & 0xFFFFFFFF)
+
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
+    png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(bytes(raw))) + chunk(b"IEND", b"")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(png)
+
+
+def cmd_build(_args: argparse.Namespace) -> int:
+    git_rev = run_cmd(["git", "-C", str(REPO_ROOT), "rev-parse", "--short", "HEAD"]).stdout.strip()
+    print(f"Building PadrawMac (Debug) at commit {git_rev} into {VERIFY_DERIVED}...")
+    arch = os.uname().machine
+    proc = run_cmd(
+        [
+            "xcodebuild",
+            "-quiet",
+            "-project",
+            str(REPO_ROOT / "Padraw.xcodeproj"),
+            "-scheme",
+            "PadrawMac",
+            "-configuration",
+            "Debug",
+            "-destination",
+            f"platform=macOS,arch={arch}",
+            "-derivedDataPath",
+            str(VERIFY_DERIVED),
+            "build",
+        ],
+        check=False,
+        capture=False,
+    )
+    if proc.returncode != 0:
+        return proc.returncode
+    if not APP_BINARY.exists():
+        print(f"error: expected binary not found at {APP_BINARY}", file=sys.stderr)
+        return 1
+    restore_launch_services_registration()
+    print(json.dumps({"gitRev": git_rev, "appBundle": str(APP_BUNDLE), "binary": str(APP_BINARY)}, indent=2))
+    return 0
+
+
+def cmd_launch(args: argparse.Namespace) -> int:
+    existing = list_padraw_processes()
+    if existing:
+        print(
+            "REFUSED: another Padraw process is already running. "
+            "Padraw is a single-instance menu bar app (shared hotkey, clipboard, and defaults). "
+            "Quit the existing instance first; never kill a user session automatically.\n"
+            + "\n".join(f"  pid={pid} cmd={cmd}" for pid, cmd in existing),
+            file=sys.stderr,
+        )
+        return 2
+
+    if not APP_BINARY.exists():
+        print(f"error: verification build not found at {APP_BUNDLE}. Run `control-padraw build` first.", file=sys.stderr)
+        return 1
+
+    root = run_root(args.run_id)
+    scratch = root / "scratch"
+    arch = archive_dir(args.run_id)
+    ev = evidence_dir(args.run_id)
+    scratch.mkdir(parents=True, exist_ok=True)
+    arch.mkdir(parents=True, exist_ok=True)
+    ev.mkdir(parents=True, exist_ok=True)
+
+    # Back up user defaults before isolating archiveFolderPath
+    backup_plist = scratch / "defaults-backup.plist"
+    exp = run_cmd(["defaults", "export", DEFAULTS_DOMAIN, str(backup_plist)], check=False)
+    had_defaults = exp.returncode == 0 and backup_plist.exists() and backup_plist.stat().st_size > 0
+    if not had_defaults and backup_plist.exists():
+        backup_plist.unlink()
+
+    # Record initial clipboard text so cleanup can restore it when plain text was present
+    cb_before = clipboard_info()
+
+    baseline_settings = {
+        "hotkey": {"keyCode": 49, "carbonModifiers": 2048},
+        "defaultTone": args.tone,
+        "autoSaveEnabled": args.auto_save,
+        "archiveFolderPath": str(arch),
+    }
+    write_settings_to_defaults(baseline_settings)
+
+    log_path = scratch / "padraw.log"
+    log_fp = log_path.open("wb")
+    child = subprocess.Popen(
+        [str(APP_BINARY)],
+        stdout=log_fp,
+        stderr=subprocess.STDOUT,
+        start_new_session=True,
+    )
+    log_fp.close()
+
+    git_rev = run_cmd(["git", "-C", str(REPO_ROOT), "rev-parse", "--short", "HEAD"]).stdout.strip()
+    run_state = {
+        "runId": args.run_id,
+        "pid": child.pid,
+        "binary": str(APP_BINARY),
+        "gitRev": git_rev,
+        "archiveDir": str(arch),
+        "evidenceDir": str(ev),
+        "hadDefaultsBackup": had_defaults,
+        "defaultsBackupPath": str(backup_plist) if had_defaults else None,
+        "clipboardBeforeText": cb_before["text"] if not cb_before["hasPNG"] and cb_before["text"] else None,
+    }
+    state_file(args.run_id).write_text(json.dumps(run_state, indent=2), encoding="utf-8")
+
+    # Wait until Padraw registers its menu bar status item (usable readiness)
+    deadline = time.monotonic() + 12.0
+    ready_info = ""
+    while time.monotonic() < deadline:
+        if not pid_alive(child.pid):
+            print(f"error: Padraw (pid={child.pid}) exited during launch. See {log_path}", file=sys.stderr)
+            return 1
+        ok, info = query_menubar_status_item()
+        if ok and str(child.pid) in info:
+            ready_info = info
+            break
+        time.sleep(0.25)
+    else:
+        print(f"error: timed out waiting for Padraw menu bar status item (pid={child.pid}).", file=sys.stderr)
+        return 1
+
+    run_state["readyMenuBar"] = ready_info
+    state_file(args.run_id).write_text(json.dumps(run_state, indent=2), encoding="utf-8")
+    print(json.dumps(run_state, indent=2))
+    return 0
+
+
+def cmd_doctor(args: argparse.Namespace) -> int:
+    sf = state_file(args.run_id)
+    if not sf.exists():
+        print(f"FAIL: no run-state found for run-id={args.run_id} ({sf})", file=sys.stderr)
+        return 1
+    st = json.loads(sf.read_text(encoding="utf-8"))
+    pid = int(st["pid"])
+    procs = list_padraw_processes()
+    alive = pid_alive(pid)
+    owned = any(p == pid and st["binary"] in cmd for p, cmd in procs)
+    extras = [(p, cmd) for p, cmd in procs if p != pid]
+    mb_ok, mb_info = query_menubar_status_item()
+    settings = read_settings_from_defaults() or {}
+    isolated_archive = settings.get("archiveFolderPath") == st["archiveDir"]
+    win_proc = run_cmd(["orca", "computer", "list-windows", "--app", "Padraw"], check=False)
+
+    report = {
+        "healthy": alive and owned and not extras and mb_ok and isolated_archive,
+        "runId": args.run_id,
+        "pid": pid,
+        "pidAlive": alive,
+        "binaryMatchesVerifyBuild": owned,
+        "competingPadrawProcesses": extras,
+        "menuBarAccessible": mb_ok,
+        "menuBarInfo": mb_info,
+        "isolatedArchiveActive": isolated_archive,
+        "archiveFolderPath": settings.get("archiveFolderPath"),
+        "windows": (win_proc.stdout or win_proc.stderr).strip(),
+        "clipboard": clipboard_info(),
+        "evidenceDir": st["evidenceDir"],
+    }
+    print(json.dumps(report, indent=2, ensure_ascii=False))
+    return 0 if report["healthy"] else 1
+
+
+def cmd_open_popover(_args: argparse.Namespace) -> int:
+    script = """
+tell application "System Events"
+    tell process "Padraw"
+        click menu bar item 1 of menu bar 2
+    end tell
+end tell
+"""
+    proc = run_cmd(["osascript", "-e", script], check=False)
+    if proc.returncode != 0:
+        print(f"error opening popover: {proc.stderr.strip()}", file=sys.stderr)
+        return 1
+    time.sleep(0.5)
+    print("MenuBarExtra popover clicked.")
+    return 0
+
+
+def cmd_close_popover(_args: argparse.Namespace) -> int:
+    windows = orca_list_windows()
+    has_popover = False
+    for w in windows:
+        ok, text = orca_get_state_text(w.get("id"))
+        if ok and ("快速开始" in text or "退出 Padraw" in text):
+            has_popover = True
+            break
+    if not has_popover:
+        print("MenuBarExtra popover already closed.")
+        return 0
+    script = """
+tell application "System Events"
+    tell process "Padraw"
+        click menu bar item 1 of menu bar 2
+    end tell
+end tell
+"""
+    proc = run_cmd(["osascript", "-e", script], check=False)
+    if proc.returncode != 0:
+        print(f"error closing popover: {proc.stderr.strip()}", file=sys.stderr)
+        return 1
+    time.sleep(0.35)
+    print("MenuBarExtra popover closed.")
+    return 0
+
+
+def parse_window_header(state_text: str) -> dict | None:
+    """Parse `Window: id:51667 "" (480x396 @ 1228,53)` from `orca computer get-app-state`."""
+    m = re.search(r"Window:\s+id:(\d+)\s+\"[^\"]*\"\s+\((\d+)x(\d+)\s+@\s+(-?\d+),(-?\d+)\)", state_text)
+    if not m:
+        return None
+    return {
+        "id": int(m.group(1)),
+        "width": int(m.group(2)),
+        "height": int(m.group(3)),
+        "x": int(m.group(4)),
+        "y": int(m.group(5)),
+    }
+
+
+def orca_list_windows() -> list[dict]:
+    proc = run_cmd(["orca", "computer", "list-windows", "--app", "Padraw", "--json"], check=False)
+    if proc.returncode == 0 and proc.stdout.strip():
+        try:
+            payload = json.loads(proc.stdout)
+            if payload.get("ok"):
+                for container in (payload.get("data"), payload.get("result"), payload):
+                    if isinstance(container, dict) and isinstance(container.get("windows"), list):
+                        if container["windows"]:
+                            return container["windows"]
+        except Exception:
+            pass
+    ok, text = orca_get_state_text(None)
+    if ok:
+        parsed = parse_window_header(text)
+        if parsed:
+            return [parsed]
+    return []
+
+
+def orca_get_state_text(window_id: int | str | None = None) -> tuple[bool, str]:
+    cmd = ["orca", "computer", "get-app-state", "--app", "Padraw", "--no-screenshot"]
+    if window_id is not None:
+        cmd.extend(["--window-id", str(window_id)])
+    proc = run_cmd(cmd, check=False)
+    if proc.returncode == 0:
+        return True, proc.stdout
+    return False, (proc.stderr or proc.stdout).strip()
+
+
+def find_clickable_element(state_text: str, query: str) -> tuple[int, str] | None:
+    """Parse `orca computer get-app-state` lines like `  3 button 空白画纸`."""
+    clickable_roles = (
+        "toggle button",
+        "button",
+        "switch",
+        "checkbox",
+        "menu button",
+        "popup button",
+        "radio button",
+    )
+    candidates: list[tuple[int, int, int, str]] = []
+    for raw_line in state_text.splitlines():
+        line = raw_line.strip()
+        m = re.match(r"^(\d+)\s+(.+)$", line)
+        if not m:
+            continue
+        idx = int(m.group(1))
+        rest = m.group(2)
+        if query not in rest or "(disabled)" in rest:
+            continue
+        is_clickable = any(rest.startswith(role) for role in clickable_roles)
+        exact = rest.endswith(f" {query}") or rest == query or f" {query}," in rest
+        candidates.append((0 if is_clickable else 1, 0 if exact else 1, len(rest), f"{idx}|{rest}"))
+    if not candidates:
+        return None
+    candidates.sort(key=lambda item: (item[0], item[1], item[2]))
+    idx_str, desc = candidates[0][3].split("|", 1)
+    return int(idx_str), desc
+
+
+def cmd_click(args: argparse.Namespace) -> int:
+    windows = orca_list_windows()
+    window_ids: list[int | str | None] = [w.get("id") for w in windows if w.get("id") is not None]
+    if not window_ids:
+        window_ids = [None]
+
+    settle = args.settle if args.settle is not None else (0.45 if args.name in DISMISSAL_BUTTON_NAMES else 0.0)
+
+    last_states: list[str] = []
+    for wid in window_ids:
+        ok, text = orca_get_state_text(wid)
+        last_states.append(text)
+        if not ok:
+            continue
+        found = find_clickable_element(text, args.name)
+        if found is None:
+            continue
+        elem_idx, desc = found
+        cmd = ["orca", "computer", "click", "--app", "Padraw", "--element-index", str(elem_idx), "--no-screenshot"]
+        if wid is not None:
+            cmd.extend(["--window-id", str(wid)])
+        click_proc = run_cmd(cmd, check=False)
+        if click_proc.returncode == 0:
+            if settle > 0:
+                time.sleep(settle)
+            print(f"Clicked element #{elem_idx} ({desc}) in window {wid}.")
+            return 0
+        err_msg = (click_proc.stderr or click_proc.stdout).strip()
+        # Clicking a button that closes its own popover/panel (e.g. 空白画纸, 放弃, 关闭)
+        # completes the click before orca's post-click re-observation fails on the closed window.
+        dismissal_markers = (
+            "has no window to observe",
+            "has no open window",
+            "exposes no accessibility window",
+            "window_not_found",
+        )
+        if any(marker in err_msg for marker in dismissal_markers):
+            if settle > 0:
+                time.sleep(settle)
+            print(f"Clicked element #{elem_idx} ({desc}) in window {wid} (window dismissed after click).")
+            return 0
+        print(f"error clicking #{elem_idx} ({desc}): {err_msg}", file=sys.stderr)
+        return 1
+
+    print(f"error: no clickable Padraw element matching '{args.name}'. Visible states:\n" + "\n---\n".join(last_states), file=sys.stderr)
+    return 1
+
+
+def cmd_hotkey_wheel(args: argparse.Namespace) -> int:
+    if args.dismiss:
+        proc = run_cmd(["orca", "computer", "press-key", "--app", "Padraw", "--key", "Escape", "--no-screenshot"], check=False)
+        if proc.returncode != 0:
+            run_cmd(["osascript", "-e", 'tell application "System Events" to key code 53'], check=True)
+        # Wait for the 110ms Launch Wheel fade-out animation and panel orderOut to settle.
+        time.sleep(0.25)
+        print("Sent Escape.")
+        return 0
+    # Carbon RegisterEventHotKey listens globally across the login session.
+    run_cmd(["osascript", "-e", 'tell application "System Events" to key code 49 using {option down}'], check=True)
+    time.sleep(0.45)
+    print("Sent Option+Space.")
+    return 0
+
+
+def cmd_snapshot(args: argparse.Namespace) -> int:
+    out = pathlib.Path(args.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    windows = orca_list_windows()
+    sections = [f"WindowCount: {len(windows)}"]
+    if not windows:
+        _ok, text = orca_get_state_text(None)
+        sections.append(text)
+    else:
+        for w in windows:
+            wid = w.get("id")
+            _ok, text = orca_get_state_text(wid)
+            sections.append(f"=== Window id:{wid} ===\n{text}")
+    content = "\n\n".join(sections) + "\n"
+    out.write_text(content, encoding="utf-8")
+    print(f"Wrote snapshot: {out} (windows={len(windows)}, {len(content)} bytes)")
+    return 0
+
+
+def extract_screenshot_from_orca_json(payload: dict, out: pathlib.Path) -> bool:
+    """Save screenshot path or base64 data returned by `orca computer get-app-state --json`."""
+    candidates: list[dict] = []
+    for key in ("data", "result"):
+        if isinstance(payload.get(key), dict):
+            candidates.append(payload[key])
+    candidates.append(payload)
+    for obj in candidates:
+        sc = obj.get("screenshot")
+        if isinstance(sc, dict):
+            path_val = sc.get("path") or sc.get("filePath")
+            if isinstance(path_val, str) and pathlib.Path(path_val).exists():
+                shutil.copyfile(path_val, out)
+                return True
+            b64_val = sc.get("data") or sc.get("base64")
+            if isinstance(b64_val, str) and b64_val:
+                out.write_bytes(base64.b64decode(b64_val))
+                return True
+        if isinstance(sc, str) and pathlib.Path(sc).exists():
+            shutil.copyfile(sc, out)
+            return True
+        path_val = obj.get("screenshotPath")
+        if isinstance(path_val, str) and pathlib.Path(path_val).exists():
+            shutil.copyfile(path_val, out)
+            return True
+    return False
+
+
+def cmd_screenshot(args: argparse.Namespace) -> int:
+    out = pathlib.Path(args.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    windows = orca_list_windows()
+    if windows:
+        w = windows[0]
+        wid = w.get("id")
+        cmd = ["orca", "computer", "get-app-state", "--app", "Padraw", "--screenshot-format", "png", "--json"]
+        if wid is not None:
+            cmd.extend(["--window-id", str(wid)])
+        proc = run_cmd(cmd, check=False)
+        if proc.returncode == 0 and proc.stdout.strip():
+            try:
+                payload = json.loads(proc.stdout)
+                if extract_screenshot_from_orca_json(payload, out) and out.exists() and out.stat().st_size > 0:
+                    print(f"Wrote window screenshot via orca: {out} (window={wid}, dims={png_dimensions(out)})")
+                    return 0
+            except Exception:
+                pass
+        bounds = w.get("bounds") or w.get("frame") or w
+        if isinstance(bounds, dict) and all(k in bounds for k in ("x", "y", "width", "height")):
+            rect = f"{int(bounds['x'])},{int(bounds['y'])},{int(bounds['width'])},{int(bounds['height'])}"
+            sc = run_cmd(["screencapture", "-x", "-R", rect, str(out)], check=False)
+            if sc.returncode == 0 and out.exists() and out.stat().st_size > 0:
+                print(f"Wrote window screenshot via screencapture: {out} (rect={rect}, dims={png_dimensions(out)})")
+                return 0
+    run_cmd(["screencapture", "-x", str(out)], check=True)
+    print(f"Wrote display screenshot: {out} (dims={png_dimensions(out)})")
+    return 0
+
+
+def cmd_clipboard_check(_args: argparse.Namespace) -> int:
+    print(json.dumps(clipboard_info(), indent=2, ensure_ascii=False))
+    return 0
+
+
+def cmd_clipboard_seed_text(args: argparse.Namespace) -> int:
+    run_cmd(["pbcopy"], check=True, input_text=args.text)
+    print(json.dumps(clipboard_info(), indent=2, ensure_ascii=False))
+    return 0
+
+
+def cmd_clipboard_seed_png(args: argparse.Namespace) -> int:
+    png_path = pathlib.Path(args.path)
+    if args.generate or not png_path.exists():
+        make_test_png(png_path)
+    escaped = str(png_path).replace("\\", "\\\\").replace('"', '\\"')
+    script = f"""
+use framework "AppKit"
+set d to current application's NSData's dataWithContentsOfFile:"{escaped}"
+set pb to current application's NSPasteboard's generalPasteboard()
+pb's clearContents()
+pb's setData:d forType:(current application's NSPasteboardTypePNG)
+"""
+    run_cmd(["osascript", "-e", script], check=True)
+    print(json.dumps({"seededFile": str(png_path), "clipboard": clipboard_info()}, indent=2, ensure_ascii=False))
+    return 0
+
+
+def cmd_archive_list(args: argparse.Namespace) -> int:
+    arch = archive_dir(args.run_id)
+    files = []
+    if arch.exists():
+        for p in sorted(arch.glob("*.png")):
+            files.append({"name": p.name, "path": str(p), "bytes": p.stat().st_size, "dimensions": png_dimensions(p)})
+    print(json.dumps({"archiveDir": str(arch), "count": len(files), "files": files}, indent=2, ensure_ascii=False))
+    return 0
+
+
+def cmd_cleanup(args: argparse.Namespace) -> int:
+    sf = state_file(args.run_id)
+    ev = evidence_dir(args.run_id)
+    if not sf.exists():
+        print(f"No active run-state at {sf}; evidence preserved at {ev}")
+        return 0
+    st = json.loads(sf.read_text(encoding="utf-8"))
+    pid = int(st["pid"])
+
+    # Terminate ONLY the exact PID we launched
+    if pid_alive(pid):
+        procs = list_padraw_processes()
+        if any(p == pid and st["binary"] in cmd for p, cmd in procs):
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except OSError:
+                pass
+            deadline = time.monotonic() + 5.0
+            while time.monotonic() < deadline and pid_alive(pid):
+                time.sleep(0.1)
+            if pid_alive(pid):
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except OSError:
+                    pass
+
+    # Restore backed-up UserDefaults
+    if st.get("hadDefaultsBackup") and st.get("defaultsBackupPath"):
+        bp = pathlib.Path(st["defaultsBackupPath"])
+        if bp.exists():
+            run_cmd(["defaults", "import", DEFAULTS_DOMAIN, str(bp)], check=False)
+    else:
+        run_cmd(["defaults", "delete", DEFAULTS_DOMAIN], check=False)
+
+    # Restore initial clipboard text if we recorded one
+    if st.get("clipboardBeforeText"):
+        run_cmd(["pbcopy"], check=False, input_text=st["clipboardBeforeText"])
+
+    # Remove scratch and disposable archive, NEVER evidence
+    shutil.rmtree(run_root(args.run_id) / "scratch", ignore_errors=True)
+    shutil.rmtree(archive_dir(args.run_id), ignore_errors=True)
+    restore_launch_services_registration()
+
+    kept = sorted(str(p) for p in ev.rglob("*") if p.is_file()) if ev.exists() else []
+    print(
+        json.dumps(
+            {
+                "cleanedRunId": args.run_id,
+                "stoppedPid": pid,
+                "defaultsRestored": True,
+                "evidenceDir": str(ev),
+                "preservedEvidenceFiles": kept,
+            },
+            indent=2,
+            ensure_ascii=False,
+        )
+    )
+    return 0
+
+
+def cmd_logs(args: argparse.Namespace) -> int:
+    predicate = 'subsystem == "com.yangyuxuan.padraw"'
+    if args.category:
+        predicate += f' AND category == "{args.category}"'
+    proc = run_cmd(
+        ["/usr/bin/log", "show", "--last", args.last, "--info", "--style", "compact", "--predicate", predicate],
+        check=False,
+    )
+    if proc.stdout:
+        print(proc.stdout.rstrip())
+    if proc.stderr:
+        print(proc.stderr.rstrip(), file=sys.stderr)
+    return proc.returncode
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="control-padraw", description="Verification harness for Padraw.app")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    sub.add_parser("build", help="Build PadrawMac Debug into isolated .build/verify")
+
+    l = sub.add_parser("launch", help="Launch isolated verification instance (refuses if another Padraw is running)")
+    l.add_argument("--run-id", required=True)
+    l.add_argument("--tone", default="warmGray", choices=["warmGray", "pureWhite", "pureBlack"])
+    l.add_argument("--auto-save", action="store_true")
+
+    d = sub.add_parser("doctor", help="Read-only health check for a verification run")
+    d.add_argument("--run-id", required=True)
+
+    sub.add_parser("open-popover", help="Click Padraw menu bar icon to open settings popover")
+    sub.add_parser("close-popover", help="Close settings popover if currently open")
+
+    c = sub.add_parser("click", help="Click a Padraw UI control by accessible label/title")
+    c.add_argument("--name", required=True)
+    c.add_argument("--settle", type=float, default=None, help="Seconds to wait after click (auto 0.45s for 放弃/关闭)")
+
+    h = sub.add_parser("hotkey-wheel", help="Trigger global Option+Space launch wheel (or dismiss with --dismiss)")
+    h.add_argument("--dismiss", action="store_true")
+
+    sn = sub.add_parser("snapshot", help="Write Accessibility tree snapshot to file")
+    sn.add_argument("--out", required=True)
+
+    sc = sub.add_parser("screenshot", help="Capture Padraw window screenshot to file")
+    sc.add_argument("--out", required=True)
+
+    sub.add_parser("clipboard-check", help="Inspect current macOS general pasteboard")
+
+    cst = sub.add_parser("clipboard-seed-text", help="Seed plain text into general pasteboard")
+    cst.add_argument("--text", required=True)
+
+    csp = sub.add_parser("clipboard-seed-png", help="Seed a PNG image into general pasteboard")
+    csp.add_argument("--path", required=True)
+    csp.add_argument("--generate", action="store_true")
+
+    al = sub.add_parser("archive-list", help="List archived PNG files for a verification run")
+    al.add_argument("--run-id", required=True)
+
+    cl = sub.add_parser("cleanup", help="Stop tracked PID, restore defaults/clipboard, keep evidence")
+    cl.add_argument("--run-id", required=True)
+
+    lg = sub.add_parser("logs", help="Show recent unified PadrawLog entries from macOS log store")
+    lg.add_argument("--last", default="2m", help="Time window passed to `log show --last` (default: 2m)")
+    lg.add_argument("--category", default=None, help="Optional PadrawLog category filter (session, continuity, systemIO, wheel, stage, settings, image)")
+    return p
+
+
+def main() -> int:
+    parser = build_parser()
+    args = parser.parse_args()
+    handlers = {
+        "build": cmd_build,
+        "launch": cmd_launch,
+        "doctor": cmd_doctor,
+        "open-popover": cmd_open_popover,
+        "close-popover": cmd_close_popover,
+        "click": cmd_click,
+        "hotkey-wheel": cmd_hotkey_wheel,
+        "snapshot": cmd_snapshot,
+        "screenshot": cmd_screenshot,
+        "clipboard-check": cmd_clipboard_check,
+        "clipboard-seed-text": cmd_clipboard_seed_text,
+        "clipboard-seed-png": cmd_clipboard_seed_png,
+        "archive-list": cmd_archive_list,
+        "cleanup": cmd_cleanup,
+        "logs": cmd_logs,
+    }
+    return handlers[args.cmd](args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
