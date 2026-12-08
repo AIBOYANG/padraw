@@ -1,0 +1,3383 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Padraw · Mac 呼出，iPad 落笔，松手即贴</title>
+  <meta name="description" content="Padraw 是 macOS 菜单栏工具。按住 ⌥ Space 唤起圆形发射轮，在 iPad 上用 Apple Pencil 绘制草图或批注截图，收笔自动裁边并写入 Mac 剪贴板。">
+  <meta property="og:title" content="Padraw · Mac 呼出，iPad 落笔，松手即贴">
+  <meta property="og:description" content="按住 ⌥ Space 在 Mac 呼出圆形发射轮，iPad 亮屏接笔，收笔自动裁边并写入剪贴板。">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://aiboyang.github.io/padraw/">
+  <meta property="og:image" content="https://aiboyang.github.io/padraw/assets/padraw-poster.webp">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" type="image/png" href="./assets/favicon.png">
+  <link rel="apple-touch-icon" href="./assets/app-icon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Noto+Sans+SC:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg-light: #f4f4f4;
+      --bg-card: #ececec;
+      --bg-white: #fdfdfd;
+      --bg-dark: #07090d;
+      --bg-dark-2: #0d1016;
+      --ink-dark: #0c0c0c;
+      --ink-muted: #6e6e73;
+      --ink-soft: #a1a1a6;
+      --ink-light: #fdfdfd;
+      --ink-light-dim: rgba(253, 253, 253, 0.64);
+      --accent-blue: #4d80e6;
+      --accent-cyan: #8fedff;
+      --line-dark: rgba(12, 12, 12, 0.12);
+      --line-light: rgba(253, 253, 253, 0.14);
+      --radius: 6px;
+      --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+      --ease-spring: cubic-bezier(0.2, 0.9, 0.25, 1.05);
+      --font-display: "Barlow Condensed", "DIN Condensed", "PingFang SC", "Noto Sans SC", sans-serif;
+      --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", "Hiragino Sans GB", sans-serif;
+      --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+      --gutter: clamp(18px, 3vw, 36px);
+      --max: 1380px;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    html {
+      scroll-behavior: smooth;
+      background: var(--bg-dark);
+      color: var(--ink-dark);
+      font-family: var(--font-sans);
+      -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
+    }
+    body {
+      margin: 0;
+      background: var(--bg-light);
+      color: var(--ink-dark);
+      overflow-x: clip;
+    }
+    img, svg, video, canvas { display: block; max-width: 100%; }
+    button { font: inherit; color: inherit; cursor: pointer; }
+    a { color: inherit; text-decoration: none; }
+    [hidden] { display: none !important; }
+    section[id] { scroll-margin-top: 96px; }
+
+    .wrap {
+      width: 100%;
+      max-width: var(--max);
+      margin: 0 auto;
+      padding: 0 var(--gutter);
+    }
+
+    /* =========================================================================
+       TOP PRECISION VERNIER RULER + FIXED MINIMALIST NAV (Eclipse Space DNA)
+    ========================================================================= */
+    .chrome-top {
+      position: fixed;
+      inset: 0 0 auto 0;
+      z-index: 90;
+      pointer-events: none;
+      color: var(--ink-light);
+      transition: color 260ms var(--ease-out), background-color 260ms var(--ease-out);
+    }
+    .chrome-top.on-light {
+      color: var(--ink-dark);
+      background: linear-gradient(180deg, rgba(244, 244, 244, 0.94) 0%, rgba(244, 244, 244, 0.78) 72%, rgba(244, 244, 244, 0) 100%);
+    }
+    .chrome-top.on-dark {
+      color: var(--ink-light);
+      background: linear-gradient(180deg, rgba(7, 9, 13, 0.72) 0%, rgba(7, 9, 13, 0) 100%);
+    }
+
+    .ruler-bar {
+      width: 100%;
+      padding: 8px var(--gutter) 4px;
+      position: relative;
+    }
+    .ruler-track {
+      position: relative;
+      height: 8px;
+      width: 100%;
+      background: repeating-linear-gradient(
+        90deg,
+        currentColor 0,
+        currentColor 1px,
+        transparent 1px,
+        transparent 8px
+      );
+      opacity: 0.24;
+    }
+    .ruler-fill {
+      position: absolute;
+      inset: 0;
+      background: repeating-linear-gradient(
+        90deg,
+        currentColor 0,
+        currentColor 1px,
+        transparent 1px,
+        transparent 8px
+      );
+      clip-path: inset(0 calc(100% - var(--scroll-pct, 0%)) 0 0);
+      opacity: 0.96;
+      will-change: clip-path;
+    }
+
+    .nav-bar {
+      pointer-events: auto;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 20px;
+      padding: 10px var(--gutter) 14px;
+    }
+    .brand-wordmark {
+      font-family: var(--font-display);
+      font-weight: 800;
+      font-size: 30px;
+      line-height: 0.9;
+      letter-spacing: -0.02em;
+      text-transform: uppercase;
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+    }
+    .brand-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--accent-blue);
+      box-shadow: 0 0 12px rgba(77, 128, 230, 0.7);
+    }
+
+    .nav-right {
+      display: flex;
+      align-items: center;
+      gap: 24px;
+    }
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 24px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      letter-spacing: 0.09em;
+      text-transform: uppercase;
+    }
+    .nav-links a {
+      opacity: 0.74;
+      transition: opacity 160ms var(--ease-out);
+      padding: 4px 0;
+    }
+    .nav-links a:hover { opacity: 1; }
+
+    .lang-toggle {
+      appearance: none;
+      border: 1px solid currentColor;
+      background: transparent;
+      border-radius: 4px;
+      padding: 4px 8px;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      letter-spacing: 0.08em;
+      opacity: 0.72;
+      transition: opacity 160ms var(--ease-out), transform 140ms var(--ease-out);
+    }
+    .lang-toggle:hover { opacity: 1; }
+    .lang-toggle:active { transform: scale(0.96); }
+
+    .nav-cta {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      height: 36px;
+      padding: 0 16px;
+      border-radius: 5px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 500;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      background: var(--ink-light);
+      color: var(--ink-dark);
+      transition: background-color 200ms var(--ease-out), color 200ms var(--ease-out), transform 140ms var(--ease-out), opacity 160ms;
+    }
+    .chrome-top.on-light .nav-cta {
+      background: var(--ink-dark);
+      color: var(--ink-light);
+    }
+    .nav-cta:hover { opacity: 0.88; }
+    .nav-cta:active { transform: scale(0.97); }
+
+    /* Signature Brushed Silver Metallic Hardware Button (Eclipse Space) */
+    .btn-silver {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      height: 46px;
+      padding: 0 22px;
+      border-radius: 6px;
+      border: 1px solid rgba(255, 255, 255, 0.75);
+      background:
+        radial-gradient(120% 140% at 25% 15%, rgba(255, 255, 255, 0.92), rgba(226, 230, 237, 0.86) 52%, rgba(202, 208, 218, 0.94) 100%);
+      color: #14161a;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      font-weight: 500;
+      letter-spacing: 0.09em;
+      text-transform: uppercase;
+      box-shadow:
+        0 1px 0 rgba(255, 255, 255, 0.9) inset,
+        0 -1px 0 rgba(0, 0, 0, 0.14) inset,
+        0 8px 20px rgba(0, 0, 0, 0.16),
+        0 2px 5px rgba(0, 0, 0, 0.18);
+      transition: transform 180ms var(--ease-out), box-shadow 180ms var(--ease-out), filter 180ms;
+      white-space: nowrap;
+    }
+    .btn-silver:hover {
+      transform: translateY(-1px);
+      filter: brightness(1.03);
+      box-shadow:
+        0 1px 0 rgba(255, 255, 255, 0.95) inset,
+        0 -1px 0 rgba(0, 0, 0, 0.14) inset,
+        0 12px 26px rgba(0, 0, 0, 0.2),
+        0 3px 7px rgba(0, 0, 0, 0.22);
+    }
+    .btn-silver:active {
+      transform: translateY(0) scale(0.985);
+      box-shadow:
+        0 1px 0 rgba(255, 255, 255, 0.75) inset,
+        0 3px 8px rgba(0, 0, 0, 0.2);
+    }
+    .btn-silver svg {
+      width: 14px;
+      height: 14px;
+      transition: transform 180ms var(--ease-out);
+    }
+    .btn-silver:hover svg { transform: translateX(3px); }
+
+    /* =========================================================================
+       BAND 1 · FULL-BLEED OPENING CINEMA -> SCROLL SHRINK ONTO #F4F4F4 SHEET
+    ========================================================================= */
+    .hero-scroll-stage {
+      position: relative;
+      height: 210vh;
+      background: var(--bg-light);
+    }
+    .hero-sticky {
+      position: sticky;
+      top: 0;
+      height: 100vh;
+      width: 100%;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--bg-light);
+    }
+    .hero-backdrop-dark {
+      position: absolute;
+      inset: 0;
+      background: var(--bg-dark);
+      opacity: calc(1 - var(--hero-p, 0) * 1.45);
+      pointer-events: none;
+      z-index: 1;
+    }
+
+    .hero-cinema-box {
+      position: relative;
+      z-index: 3;
+      width: 100%;
+      height: 100%;
+      background: #04060a;
+      overflow: hidden;
+      transform:
+        translate3d(calc(var(--hero-p, 0) * 12vw), calc(var(--hero-p, 0) * -1vh), 0)
+        scale(calc(1 - var(--hero-p, 0) * 0.42));
+      border-radius: calc(var(--hero-p, 0) * 10px);
+      box-shadow: 0 calc(var(--hero-p, 0) * 28px) calc(var(--hero-p, 0) * 64px) rgba(0, 0, 0, calc(var(--hero-p, 0) * 0.22));
+      will-change: transform, border-radius;
+    }
+    .hero-cinema-box video,
+    .hero-cinema-box .hero-still {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+    .hero-still { display: none; }
+
+    /* Subtle dark cinema vignette & telemetry */
+    .hero-cinema-veil {
+      position: absolute;
+      inset: 0;
+      background:
+        linear-gradient(180deg, rgba(5, 7, 11, 0.38) 0%, rgba(5, 7, 11, 0) 24%, rgba(5, 7, 11, 0) 76%, rgba(5, 7, 11, 0.56) 100%);
+      pointer-events: none;
+    }
+    .hero-telemetry {
+      position: absolute;
+      inset: auto var(--gutter) 26px var(--gutter);
+      z-index: 4;
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 20px;
+      color: var(--ink-light);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      opacity: calc(1 - var(--hero-p, 0) * 2.2);
+      pointer-events: none;
+    }
+    .tel-left {
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+    }
+    .tel-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #fdfdfd;
+      box-shadow: 0 0 10px rgba(255, 255, 255, 0.8);
+    }
+    .tel-right {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      text-align: right;
+      line-height: 1.45;
+      color: rgba(253, 253, 253, 0.86);
+    }
+    .tel-corners {
+      width: 18px;
+      height: 18px;
+      position: relative;
+      opacity: 0.8;
+    }
+    .tel-corners::before, .tel-corners::after {
+      content: "";
+      position: absolute;
+      width: 4px;
+      height: 4px;
+      background: #fdfdfd;
+    }
+    .tel-corners::before { top: 0; right: 0; }
+    .tel-corners::after { bottom: 0; right: 0; box-shadow: -7px 0 0 #fdfdfd; }
+
+    /* Playback control pill inside hero video */
+    .hero-play-btn {
+      position: absolute;
+      left: 16px;
+      bottom: 16px;
+      z-index: 5;
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      background: rgba(8, 10, 14, 0.62);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      color: #fdfdfd;
+      border-radius: 5px;
+      padding: 6px 11px;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      letter-spacing: 0.06em;
+      opacity: clamp(0, calc((var(--hero-p, 0) - 0.35) * 2.5), 1);
+      transition: background-color 160ms;
+    }
+    .hero-play-btn:hover { background: rgba(18, 22, 30, 0.85); }
+
+    /* Editorial reveal caption appearing beside the shrunk cinema frame */
+    .hero-reveal-caption {
+      position: absolute;
+      left: var(--gutter);
+      top: 50%;
+      transform: translate3d(0, calc(-50% + (1 - var(--hero-p, 0)) * 28px), 0);
+      z-index: 2;
+      max-width: min(280px, 24vw);
+      opacity: clamp(0, calc((var(--hero-p, 0) - 0.52) * 2.4), 1);
+      pointer-events: none;
+    }
+    .hero-reveal-caption p {
+      margin: 0;
+      font-size: clamp(19px, 1.75vw, 24px);
+      font-weight: 600;
+      line-height: 1.28;
+      letter-spacing: -0.025em;
+      color: var(--ink-dark);
+    }
+    .hero-reveal-caption .sub-kbd {
+      display: inline-block;
+      margin-top: 12px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--ink-muted);
+      letter-spacing: 0.06em;
+    }
+
+    /* =========================================================================
+       BAND 2 · MONUMENTAL STATEMENT WITH LUMINOUS ECLIPSE RING
+    ========================================================================= */
+    .sec-statement {
+      position: relative;
+      background: var(--bg-light);
+      padding: clamp(56px, 8vw, 110px) 0 clamp(72px, 9vw, 130px);
+      overflow: hidden;
+    }
+    .statement-stack {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .statement-line {
+      font-family: var(--font-display);
+      font-weight: 800;
+      font-size: clamp(58px, 12.2vw, 178px);
+      line-height: 0.9;
+      letter-spacing: -0.035em;
+      text-transform: uppercase;
+      color: #e4e4e6;
+      user-select: none;
+      transition: color 700ms var(--ease-out);
+    }
+    .statement-line.lit { color: #d9dade; }
+    .statement-line.solid { color: var(--ink-dark); }
+    .statement-line .ring-o {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 0.72em;
+      height: 0.72em;
+      vertical-align: -0.04em;
+      margin: 0 0.03em;
+    }
+    .statement-line .ring-o::before {
+      content: "";
+      position: absolute;
+      inset: -14%;
+      border-radius: 50%;
+      background:
+        radial-gradient(circle at 46% 52%, transparent 44%, rgba(77, 128, 230, 0.85) 56%, rgba(77, 128, 230, 0.35) 70%, transparent 82%);
+      filter: blur(5px);
+      animation: haloBreath 7s ease-in-out infinite;
+    }
+    .statement-line .ring-o::after {
+      content: "";
+      position: relative;
+      width: 100%;
+      height: 100%;
+      border-radius: 50%;
+      background: var(--bg-light);
+      box-shadow: 0 0 0 1.5px rgba(77, 128, 230, 0.35), 0 10px 26px rgba(77, 128, 230, 0.25);
+    }
+    @keyframes haloBreath {
+      0%, 100% { transform: scale(1) rotate(0deg); opacity: 0.85; }
+      50% { transform: scale(1.06) rotate(12deg); opacity: 1; }
+    }
+
+    /* =========================================================================
+       BAND 3 · LAUNCH WHEEL INSTRUMENT STAGE (Eclipse Globe Section DNA)
+    ========================================================================= */
+    .sec-instrument {
+      position: relative;
+      background: var(--bg-light);
+      padding: clamp(32px, 5vw, 72px) 0 clamp(80px, 10vw, 140px);
+    }
+    .instrument-grid {
+      display: grid;
+      grid-template-columns: minmax(280px, 0.92fr) minmax(360px, 1.08fr);
+      gap: clamp(32px, 5vw, 68px);
+      align-items: end;
+    }
+    .instrument-left {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      min-height: 440px;
+      gap: 36px;
+    }
+    .instrument-meta {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      letter-spacing: 0.09em;
+      text-transform: uppercase;
+      color: var(--ink-dark);
+    }
+    .eyebrow-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--accent-blue);
+    }
+    .instrument-copy {
+      margin: 0;
+      font-size: clamp(26px, 2.8vw, 40px);
+      font-weight: 600;
+      line-height: 1.18;
+      letter-spacing: -0.03em;
+      color: var(--ink-dark);
+      max-width: 19ch;
+    }
+    .instrument-copy .dim {
+      color: var(--ink-muted);
+      font-weight: 500;
+    }
+    .instrument-readout {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+      padding-top: 18px;
+      border-top: 1px solid var(--line-dark);
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--ink-muted);
+    }
+    .instrument-readout strong {
+      color: var(--ink-dark);
+      font-weight: 500;
+    }
+    .kbd-light {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 7px;
+      border-radius: 4px;
+      border: 1px solid rgba(12, 12, 12, 0.22);
+      background: #ffffff;
+      color: var(--ink-dark);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      box-shadow: 0 1px 0 rgba(0, 0, 0, 0.08);
+    }
+
+    /* Right side: Giant condensed title + Wireframe Orbit Diagram hosting REAL Padraw Launch Wheel */
+    .instrument-right {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 28px;
+    }
+    .instrument-display {
+      margin: 0;
+      font-family: var(--font-display);
+      font-weight: 800;
+      font-size: clamp(56px, 8vw, 118px);
+      line-height: 0.88;
+      letter-spacing: -0.03em;
+      text-transform: uppercase;
+      color: var(--ink-dark);
+      text-align: right;
+    }
+
+    .orbit-frame {
+      position: relative;
+      width: 100%;
+      max-width: 560px;
+      aspect-ratio: 1.06 / 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .orbit-wireframe {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+    }
+    .orbit-node-label {
+      font-family: var(--font-mono);
+      font-size: 9.5px;
+      letter-spacing: 0.06em;
+      fill: rgba(12, 12, 12, 0.48);
+      text-transform: uppercase;
+    }
+    .orbit-node-label.active {
+      fill: var(--ink-dark);
+      font-weight: 600;
+    }
+
+    /* Authentic Padraw 248x248 Launch Wheel (FloatingPetalsWheelView & LiquidGlassWheelView) */
+    .wheel-stage {
+      position: relative;
+      z-index: 2;
+      width: 268px;
+      height: 268px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      touch-action: none;
+      user-select: none;
+    }
+    .wheel-svg {
+      width: 268px;
+      height: 268px;
+      overflow: visible;
+    }
+    .fp-petal {
+      cursor: pointer;
+      transition: transform 240ms var(--ease-spring), opacity 180ms ease;
+    }
+    .fp-petal:focus-visible, .lg-hit:focus-visible { outline: none; }
+    .fp-petal .fp-fill { fill: url(#fpFillIdle); }
+    .fp-petal .fp-border { stroke: url(#specIdle); }
+    .fp-petal:hover .fp-fill,
+    .fp-petal.active .fp-fill { fill: url(#fpFillActive); }
+    .fp-petal:hover .fp-border,
+    .fp-petal.active .fp-border { stroke: url(#specActive); }
+    .fp-petal .fp-lbl-icon,
+    .fp-petal .fp-lbl-text {
+      transition: opacity 180ms ease, transform 220ms var(--ease-spring);
+      opacity: 0.84;
+    }
+    .fp-petal:hover .fp-lbl-icon,
+    .fp-petal.active .fp-lbl-icon,
+    .fp-petal:hover .fp-lbl-text,
+    .fp-petal.active .fp-lbl-text { opacity: 1; }
+    .wheel-svg.has-active .fp-petal:not(.active):not(:hover) { opacity: 0.88; }
+
+    .lg-layer { display: none; }
+    .wheel-svg.style-glass .fp-layer { display: none; }
+    .wheel-svg.style-glass .lg-layer { display: block; }
+    .lg-rot {
+      transform-origin: 124px 124px;
+      transition: transform 280ms var(--ease-spring);
+    }
+    .lg-hit { cursor: pointer; fill: transparent; }
+    .lg-lbl { pointer-events: none; transition: opacity 180ms ease; opacity: 0.78; }
+    .lg-lbl.active { opacity: 1; }
+
+    .wheel-hub-group { cursor: pointer; }
+    .wheel-hub-group .hub-x { transition: transform 180ms var(--ease-out); transform-origin: 124px 124px; }
+    .wheel-hub-group .hub-cancel-txt { opacity: 0; transition: opacity 160ms ease; }
+    .wheel-hub-group:hover .hub-x { transform: translateY(-4px) scale(0.9); }
+    .wheel-hub-group:hover .hub-cancel-txt { opacity: 1; }
+    .wheel-pip { pointer-events: none; transition: opacity 160ms ease; }
+
+    /* Minimal Monochrome Style Switcher under Launch Wheel */
+    .wheel-toolbar {
+      position: absolute;
+      bottom: 4px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 4;
+      display: inline-flex;
+      align-items: center;
+      padding: 3px;
+      border-radius: 6px;
+      border: 1px solid var(--line-dark);
+      background: rgba(253, 253, 253, 0.92);
+      backdrop-filter: blur(8px);
+    }
+    .wheel-style-thumb {
+      position: absolute;
+      top: 3px;
+      bottom: 3px;
+      left: 3px;
+      width: calc(50% - 3px);
+      border-radius: 4px;
+      background: var(--ink-dark);
+      transition: transform 240ms var(--ease-spring);
+      pointer-events: none;
+    }
+    .wheel-toolbar.is-glass .wheel-style-thumb { transform: translateX(100%); }
+    .wheel-style-btn {
+      position: relative;
+      z-index: 1;
+      border: none;
+      background: transparent;
+      min-width: 82px;
+      padding: 6px 12px;
+      font-size: 11.5px;
+      font-weight: 500;
+      color: var(--ink-muted);
+      transition: color 180ms ease;
+    }
+    .wheel-style-btn.active { color: var(--ink-light); }
+
+    /* =========================================================================
+       BAND 4 · SPLIT ARCHITECTURAL INTERACTIVE TABS (Eclipse section_tabs DNA)
+    ========================================================================= */
+    .sec-tabs {
+      background: var(--bg-light);
+      padding: 0 0 clamp(80px, 9vw, 130px);
+    }
+    .split-panel {
+      display: grid;
+      grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
+      border-radius: var(--radius);
+      overflow: hidden;
+      min-height: 556px;
+      box-shadow: 0 1px 0 rgba(12, 12, 12, 0.08);
+    }
+
+    /* Left half: Dark studio media & real interactive Stage sandbox */
+    .split-media {
+      position: relative;
+      min-width: 0;
+      background:
+        radial-gradient(120% 80% at 50% 10%, rgba(77, 128, 230, 0.24), transparent 62%),
+        linear-gradient(180deg, #101726 0%, #090c12 100%);
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .eclipse-tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      z-index: 4;
+    }
+    .e-tab {
+      border: none;
+      border-radius: 4px;
+      padding: 8px 13px;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 500;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      background: rgba(255, 255, 255, 0.14);
+      color: rgba(253, 253, 253, 0.72);
+      backdrop-filter: blur(8px);
+      transition: background-color 180ms var(--ease-out), color 180ms var(--ease-out), transform 140ms;
+    }
+    .e-tab:hover { background: rgba(255, 255, 255, 0.22); color: #ffffff; }
+    .e-tab.active {
+      background: #fdfdfd;
+      color: #0c0c0c;
+    }
+    .e-tab:active { transform: scale(0.97); }
+
+    .sandbox-host {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      min-height: 448px;
+    }
+    .sandbox-scene {
+      width: 100%;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 12px;
+      animation: sceneIn 260ms var(--ease-out);
+    }
+    @keyframes sceneIn {
+      from { opacity: 0; transform: translateY(6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    /* Authentic Padraw StageChromeView Window */
+    .padraw-window {
+      position: relative;
+      border-radius: 13px;
+      background: linear-gradient(180deg, rgba(16, 19, 25, 0.94), rgba(8, 9, 13, 0.97));
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      box-shadow:
+        0 1px 0 rgba(255, 255, 255, 0.2) inset,
+        0 24px 56px rgba(0, 0, 0, 0.52),
+        0 4px 12px rgba(0, 0, 0, 0.35);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      color: #f4f5f7;
+    }
+    .padraw-window::after {
+      content: "";
+      position: absolute;
+      left: 6px;
+      bottom: 6px;
+      width: 9px;
+      height: 9px;
+      pointer-events: none;
+      background:
+        linear-gradient(45deg, transparent 25%, rgba(255, 255, 255, 0.26) 25%, rgba(255, 255, 255, 0.26) 38%, transparent 38%, transparent 62%, rgba(255, 255, 255, 0.26) 62%, rgba(255, 255, 255, 0.26) 75%, transparent 75%);
+    }
+    .pw-topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 9px 12px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+      min-height: 40px;
+    }
+    .pw-status {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 11.5px;
+      font-weight: 500;
+      color: rgba(255, 255, 255, 0.92);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .pw-status.is-done { color: #34d399; }
+    .pw-status.is-restored { color: var(--accent-cyan); }
+    .live-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #34d399;
+      flex-shrink: 0;
+      animation: pulseDot 2.1s ease-in-out infinite;
+    }
+    @keyframes pulseDot {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.42; }
+    }
+    .pw-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+    .pw-btn {
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      background: rgba(255, 255, 255, 0.08);
+      color: rgba(255, 255, 255, 0.9);
+      border-radius: 6px;
+      padding: 4px 10px;
+      font-size: 11px;
+      font-weight: 500;
+      transition: background-color 140ms, border-color 140ms, transform 120ms;
+      white-space: nowrap;
+    }
+    .pw-btn:hover { background: rgba(255, 255, 255, 0.15); border-color: rgba(255, 255, 255, 0.24); }
+    .pw-btn:active { transform: scale(0.96); }
+    .pw-btn.primary {
+      background: #0a84ff;
+      border-color: rgba(255, 255, 255, 0.24);
+      color: #ffffff;
+    }
+    .pw-btn.primary:hover { background: #1e8fff; }
+    .pw-btn.confirmed {
+      background: rgba(52, 211, 153, 0.18);
+      border-color: rgba(52, 211, 153, 0.42);
+      color: #6ee7b7;
+    }
+    .pw-btn.danger {
+      background: rgba(248, 113, 113, 0.15);
+      border-color: rgba(248, 113, 113, 0.34);
+      color: #fca5a5;
+    }
+    .pw-btn.danger:hover { background: rgba(248, 113, 113, 0.24); }
+    .pw-drag-hint {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: rgba(255, 255, 255, 0.5);
+    }
+    .pw-footbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 8px 12px;
+      border-top: 1px solid rgba(255, 255, 255, 0.09);
+      background: rgba(255, 255, 255, 0.02);
+    }
+
+    /* Mode 1: Blank Sheet Interactive Canvas + Real Auto-Crop */
+    .blank-canvas-host {
+      position: relative;
+      height: 318px;
+      background: rgba(0, 0, 0, 0.34);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 14px;
+      overflow: hidden;
+    }
+    .padraw-window.is-cropped .blank-canvas-host {
+      background: repeating-conic-gradient(#141821 0% 25%, #0e1118 0% 50%) 0 0 / 16px 16px;
+    }
+    .blank-sheet-frame {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      border-radius: 7px;
+      overflow: hidden;
+      background: #06070a;
+      box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08);
+      transition: clip-path 420ms var(--ease-spring), transform 420ms var(--ease-spring), box-shadow 260ms;
+      clip-path: inset(0% 0% 0% 0% round 7px);
+    }
+    .padraw-window.is-cropped .blank-sheet-frame {
+      box-shadow: 0 16px 38px rgba(0, 0, 0, 0.55);
+    }
+    #blank-canvas {
+      width: 100%;
+      height: 100%;
+      cursor: crosshair;
+      touch-action: none;
+    }
+    .blank-guide-ring {
+      position: absolute;
+      inset: 14px;
+      border-radius: 6px;
+      border: 1.5px dashed rgba(255, 255, 255, 0.24);
+      pointer-events: none;
+      transition: opacity 220ms ease;
+    }
+    .padraw-window.is-cropped .blank-guide-ring,
+    .padraw-window.is-done .blank-guide-ring { opacity: 0; }
+    .blank-hint-chip {
+      position: absolute;
+      left: 22px;
+      bottom: 20px;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      letter-spacing: 0.05em;
+      color: rgba(255, 255, 255, 0.55);
+      background: rgba(6, 7, 10, 0.65);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      padding: 3px 8px;
+      border-radius: 4px;
+      pointer-events: none;
+      transition: opacity 200ms;
+    }
+    .padraw-window.is-done .blank-hint-chip { opacity: 0; }
+    .blank-crop-badge {
+      position: absolute;
+      right: 20px;
+      bottom: 20px;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--accent-cyan);
+      background: rgba(8, 12, 18, 0.85);
+      border: 1px solid rgba(143, 237, 255, 0.34);
+      padding: 3px 8px;
+      border-radius: 4px;
+      opacity: 0;
+      transform: translateY(4px);
+      transition: opacity 240ms, transform 240ms var(--ease-out);
+      pointer-events: none;
+    }
+    .padraw-window.is-cropped .blank-crop-badge { opacity: 1; transform: translateY(0); }
+
+    .tone-strip {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      color: rgba(253, 253, 253, 0.64);
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+    }
+    .tone-pills {
+      display: inline-flex;
+      gap: 6px;
+    }
+    .tone-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      background: rgba(255, 255, 255, 0.06);
+      color: rgba(253, 253, 253, 0.78);
+      border-radius: 4px;
+      padding: 4px 9px;
+      font-size: 11px;
+      transition: background-color 140ms, border-color 140ms;
+    }
+    .tone-pill.active {
+      background: #fdfdfd;
+      color: #0c0c0c;
+      border-color: #fdfdfd;
+    }
+    .tone-swatch {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      border: 1px solid rgba(128, 128, 128, 0.45);
+    }
+
+    /* Mode 2: Region Capture Interactive Mini Mac Desktop */
+    .region-desk {
+      position: relative;
+      height: 392px;
+      border-radius: 10px;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      background: #0b0e14;
+      overflow: hidden;
+      cursor: crosshair;
+      user-select: none;
+      touch-action: none;
+    }
+    .mini-mac-bar {
+      position: relative;
+      z-index: 2;
+      height: 28px;
+      padding: 0 11px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: rgba(18, 21, 29, 0.94);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      color: rgba(255, 255, 255, 0.62);
+    }
+    .mac-dots { display: inline-flex; gap: 6px; }
+    .mac-dots i { display: block; width: 8px; height: 8px; border-radius: 50%; }
+    .focus-pill {
+      padding: 2px 7px;
+      border-radius: 4px;
+      background: rgba(52, 211, 153, 0.14);
+      border: 1px solid rgba(52, 211, 153, 0.34);
+      color: #6ee7b7;
+      font-size: 10px;
+    }
+    .region-workspace-svg {
+      position: absolute;
+      inset: 28px 0 0 0;
+      width: 100%;
+      height: calc(100% - 28px);
+      pointer-events: none;
+    }
+    .region-marquee-live {
+      position: absolute;
+      z-index: 3;
+      border: 1.5px solid var(--accent-cyan);
+      background: rgba(143, 237, 255, 0.08);
+      box-shadow: 0 0 0 9999px rgba(4, 6, 10, 0.42);
+      border-radius: 3px;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 150ms ease;
+    }
+    .region-marquee-live.visible { opacity: 1; }
+    .region-dim-tag {
+      position: absolute;
+      right: 6px;
+      bottom: -24px;
+      padding: 2px 7px;
+      border-radius: 4px;
+      background: rgba(8, 10, 14, 0.94);
+      border: 1px solid rgba(143, 237, 255, 0.42);
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--accent-cyan);
+      white-space: nowrap;
+    }
+    .region-floating-stage {
+      position: absolute;
+      right: 12px;
+      bottom: 12px;
+      width: 248px;
+      z-index: 5;
+      transform-origin: bottom right;
+      opacity: 0;
+      transform: translateY(10px) scale(0.92);
+      pointer-events: none;
+      transition: opacity 240ms var(--ease-out), transform 300ms var(--ease-spring);
+    }
+    .region-floating-stage.open {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+      pointer-events: auto;
+    }
+    .region-stage-body {
+      position: relative;
+      height: 136px;
+      background: #07090d;
+      overflow: hidden;
+    }
+    .region-stroke-path {
+      stroke-dasharray: 340;
+      stroke-dashoffset: 340;
+      transition: stroke-dashoffset 680ms var(--ease-out);
+    }
+    .region-floating-stage.drawn .region-stroke-path { stroke-dashoffset: 0; }
+    .region-stroke-label {
+      opacity: 0;
+      transition: opacity 220ms ease 180ms;
+    }
+    .region-floating-stage.drawn .region-stroke-label { opacity: 1; }
+
+    /* Mode 3: Clipboard Image + Live Visual Clipboard Dock */
+    .clip-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .clip-art-body {
+      height: 222px;
+      padding: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: rgba(0, 0, 0, 0.34);
+    }
+    .clip-stroke { transition: opacity 260ms ease; }
+    .clip-stage-win.is-discarded .clip-stroke { opacity: 0; }
+    .clip-stage-win.is-discarded .clip-art-body { opacity: 0.45; }
+
+    .clip-dock {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      background: rgba(12, 15, 22, 0.88);
+      color: #f4f5f7;
+      transition: border-color 220ms ease;
+    }
+    .clip-dock.is-annotated { border-color: rgba(52, 211, 153, 0.45); }
+    .clip-dock.is-restored { border-color: rgba(143, 237, 255, 0.48); }
+    .clip-dock-left {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-width: 0;
+    }
+    .clip-thumb {
+      width: 68px;
+      height: 44px;
+      border-radius: 5px;
+      overflow: hidden;
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      background: #0d1016;
+      flex-shrink: 0;
+    }
+    .clip-thumb .thumb-marks {
+      opacity: 0;
+      transition: opacity 240ms ease;
+    }
+    .clip-dock.is-annotated .clip-thumb .thumb-marks { opacity: 1; }
+    .clip-dock-k {
+      font-family: var(--font-mono);
+      font-size: 9.5px;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: rgba(255, 255, 255, 0.5);
+    }
+    .clip-dock-v {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: #fdfdfd;
+      margin-top: 2px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .clip-badge {
+      padding: 4px 9px;
+      border-radius: 4px;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      background: rgba(255, 255, 255, 0.08);
+      color: rgba(255, 255, 255, 0.72);
+      white-space: nowrap;
+    }
+    .clip-dock.is-annotated .clip-badge {
+      background: rgba(52, 211, 153, 0.16);
+      color: #6ee7b7;
+    }
+    .clip-dock.is-restored .clip-badge {
+      background: rgba(143, 237, 255, 0.14);
+      color: var(--accent-cyan);
+    }
+
+    /* Right half: Eclipse signature atmospheric ice-blue-to-white gradient card */
+    .split-copy {
+      position: relative;
+      min-width: 0;
+      background: linear-gradient(142deg, #cedbf6 0%, #e4ebf9 42%, #f1f2f4 100%);
+      padding: clamp(28px, 4vw, 48px);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 32px;
+      color: var(--ink-dark);
+    }
+    .split-copy-top h3 {
+      margin: 0;
+      font-size: clamp(28px, 2.8vw, 40px);
+      font-weight: 600;
+      line-height: 1.14;
+      letter-spacing: -0.03em;
+      color: var(--ink-dark);
+      max-width: 18ch;
+    }
+    .split-copy-top p {
+      margin: 18px 0 0;
+      font-size: 16.5px;
+      line-height: 1.55;
+      color: #24262b;
+      max-width: 28ch;
+    }
+    .split-copy-bottom {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+    .split-hint-mono {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: #555966;
+    }
+
+    /* =========================================================================
+       BAND 5 · 2x2 ARCHITECTURAL PILLARS GRID (Eclipse section_process DNA)
+    ========================================================================= */
+    .sec-pillars {
+      background: var(--bg-light);
+      padding: clamp(40px, 6vw, 80px) 0 clamp(88px, 10vw, 144px);
+    }
+    .pillars-layout {
+      display: grid;
+      grid-template-columns: minmax(260px, 0.72fr) minmax(0, 1.28fr);
+      gap: clamp(32px, 5vw, 72px);
+      align-items: start;
+    }
+    .pillars-sticky {
+      position: sticky;
+      top: 110px;
+    }
+    .pillars-sticky h2 {
+      margin: 18px 0 0;
+      font-size: clamp(30px, 3.3vw, 46px);
+      font-weight: 600;
+      line-height: 1.15;
+      letter-spacing: -0.03em;
+      color: var(--ink-dark);
+      max-width: 16ch;
+    }
+    .pillars-sticky h2 .dim { color: #7e8087; }
+
+    .pillars-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+    }
+    .pillar-card {
+      background: var(--bg-card);
+      border-radius: var(--radius);
+      padding: 26px 26px 28px;
+      min-height: 274px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 48px;
+      color: #7c7e85;
+      transition: color 480ms var(--ease-out), background-color 320ms var(--ease-out);
+    }
+    .pillar-card.in-view {
+      color: var(--ink-dark);
+      background: #e9eaec;
+    }
+    .pillar-num {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      letter-spacing: 0.06em;
+      opacity: 0.55;
+      margin-bottom: 12px;
+    }
+    .pillar-card h3 {
+      margin: 0;
+      font-size: 22px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      line-height: 1.2;
+    }
+    .pillar-card p {
+      margin: 0;
+      font-size: 14.5px;
+      line-height: 1.6;
+      opacity: 0.84;
+    }
+
+    /* =========================================================================
+       BAND 6 · WIDE DARK PRODUCT FILMS CARD (Eclipse section-team DNA)
+    ========================================================================= */
+    .sec-films {
+      background: var(--bg-light);
+      padding: 0 0 22px;
+    }
+    .cinema-feature {
+      position: relative;
+      border-radius: var(--radius);
+      overflow: hidden;
+      background: #07090e;
+      min-height: 490px;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .cinema-feature-media {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 16 / 8.8;
+      background: #05070b;
+    }
+    .cinema-feature-media video,
+    .cinema-feature-media img {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+    .cinema-feature-veil {
+      position: absolute;
+      inset: 0;
+      background:
+        linear-gradient(90deg, rgba(6, 8, 12, 0.82) 0%, rgba(6, 8, 12, 0.42) 38%, rgba(6, 8, 12, 0.08) 72%, rgba(6, 8, 12, 0.25) 100%),
+        linear-gradient(180deg, rgba(6, 8, 12, 0.46) 0%, transparent 32%, transparent 72%, rgba(6, 8, 12, 0.65) 100%);
+      pointer-events: none;
+    }
+    .cinema-overlay {
+      position: absolute;
+      inset: 0;
+      padding: clamp(22px, 3.6vw, 42px);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      z-index: 3;
+      pointer-events: none;
+    }
+    .cinema-top-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      pointer-events: auto;
+    }
+    .cinema-bottom-row {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 24px;
+      flex-wrap: wrap;
+      pointer-events: auto;
+    }
+    .cinema-copy {
+      max-width: 390px;
+      color: var(--ink-light);
+    }
+    .cinema-copy h3 {
+      margin: 0;
+      font-size: clamp(22px, 2.3vw, 32px);
+      font-weight: 600;
+      letter-spacing: -0.025em;
+      line-height: 1.18;
+    }
+    .cinema-copy p {
+      margin: 10px 0 0;
+      font-size: 14px;
+      line-height: 1.55;
+      color: var(--ink-light-dim);
+    }
+
+    /* =========================================================================
+       BAND 7 · SOFT BLUE-WASH DOWNLOAD BANNER + 3-STEP INSTALL (section_message)
+    ========================================================================= */
+    .sec-download {
+      background: var(--bg-light);
+      padding: 0 0 clamp(68px, 8vw, 112px);
+    }
+    .download-banner {
+      border-radius: var(--radius);
+      padding: clamp(32px, 4.5vw, 54px) clamp(26px, 4vw, 48px);
+      background: linear-gradient(108deg, #eeeeef 0%, #e4e9f5 52%, #c3d5f5 100%);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 28px;
+      flex-wrap: wrap;
+    }
+    .download-banner-copy h2 {
+      margin: 0;
+      font-size: clamp(28px, 3.2vw, 42px);
+      font-weight: 600;
+      letter-spacing: -0.03em;
+      line-height: 1.12;
+      color: var(--ink-dark);
+    }
+    .download-banner-copy p {
+      margin: 12px 0 0;
+      font-size: 15px;
+      line-height: 1.6;
+      color: #2b2e36;
+      max-width: 48ch;
+    }
+    .download-banner-actions {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 10px;
+    }
+    .release-meta {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: #4b5263;
+      letter-spacing: 0.03em;
+    }
+
+    .install-strip {
+      margin-top: 18px;
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 14px;
+    }
+    .install-step {
+      padding: 20px 22px;
+      border-radius: var(--radius);
+      border: 1px solid var(--line-dark);
+      background: rgba(253, 253, 253, 0.56);
+    }
+    .install-step .step-k {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--accent-blue);
+      margin-bottom: 8px;
+    }
+    .install-step h4 {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 600;
+      color: var(--ink-dark);
+    }
+    .install-step p {
+      margin: 6px 0 0;
+      font-size: 13.5px;
+      line-height: 1.55;
+      color: var(--ink-muted);
+    }
+
+    /* =========================================================================
+       BAND 8 · MONUMENTAL GHOSTED DISPLAY STRIP (Eclipse section_eclipse DNA)
+    ========================================================================= */
+    .sec-marquee {
+      background: var(--bg-light);
+      padding: 0 0 18px;
+      overflow: hidden;
+    }
+    .ghost-wording {
+      font-family: var(--font-display);
+      font-weight: 800;
+      font-size: clamp(72px, 13.5vw, 200px);
+      line-height: 0.86;
+      letter-spacing: -0.03em;
+      text-transform: uppercase;
+      color: #e6e7e9;
+      white-space: nowrap;
+      will-change: transform;
+      user-select: none;
+    }
+
+    /* =========================================================================
+       BAND 9 · LUMINOUS HALFTONE RING ATMOSPHERIC FOOTER (Eclipse Footer DNA)
+    ========================================================================= */
+    .footer-eclipse {
+      position: relative;
+      min-height: 620px;
+      overflow: hidden;
+      background:
+        radial-gradient(65% 55% at 50% 42%, rgba(92, 132, 214, 0.34), transparent 72%),
+        linear-gradient(180deg, #b8c2d6 0%, #6f7c9b 28%, #283452 58%, #0e1628 84%, #070b14 100%);
+      color: var(--ink-light);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: clamp(54px, 7vw, 88px) 0 28px;
+    }
+    #eclipse-canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      z-index: 1;
+    }
+    .footer-inner {
+      position: relative;
+      z-index: 2;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-end;
+      gap: 48px;
+    }
+    .footer-main {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 32px;
+      flex-wrap: wrap;
+      padding-top: 260px;
+    }
+    .footer-tagline {
+      margin: 0;
+      font-size: clamp(22px, 2.2vw, 30px);
+      font-weight: 500;
+      letter-spacing: -0.025em;
+      color: #fdfdfd;
+    }
+    .footer-cols {
+      display: flex;
+      gap: clamp(32px, 5vw, 72px);
+      flex-wrap: wrap;
+    }
+    .footer-col h5 {
+      margin: 0 0 12px;
+      font-size: 13px;
+      font-weight: 600;
+      color: #fdfdfd;
+    }
+    .footer-col ul {
+      margin: 0;
+      padding: 0;
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      font-size: 13px;
+      color: rgba(253, 253, 253, 0.72);
+    }
+    .footer-col a:hover { color: #ffffff; }
+
+    .footer-bottom {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+      padding-top: 20px;
+      border-top: 1px solid rgba(253, 253, 253, 0.14);
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: rgba(253, 253, 253, 0.56);
+    }
+    .footer-glyphs {
+      display: inline-flex;
+      align-items: center;
+      gap: 24px;
+      opacity: 0.85;
+    }
+
+    /* =========================================================================
+       RESPONSIVE & REDUCED MOTION
+    ========================================================================= */
+    @media (max-width: 1024px) {
+      .hero-reveal-caption { display: none; }
+      .instrument-grid { grid-template-columns: 1fr; align-items: start; }
+      .instrument-left { min-height: auto; }
+      .instrument-right { align-items: flex-start; }
+      .instrument-display { text-align: left; }
+      .split-panel { grid-template-columns: 1fr; }
+      .pillars-layout { grid-template-columns: 1fr; }
+      .pillars-sticky { position: static; }
+      .download-banner-actions { align-items: flex-start; }
+    }
+
+    @media (max-width: 720px) {
+      .nav-links { display: none; }
+      .hero-scroll-stage { height: 145vh; }
+      .hero-cinema-box { transform: scale(calc(1 - var(--hero-p, 0) * 0.1)); }
+      .hero-telemetry { flex-direction: column; align-items: flex-start; gap: 8px; }
+      .split-media { padding: 14px; }
+      .split-copy { padding: 22px 18px; }
+      .clip-dock { flex-direction: column; align-items: flex-start; }
+      .pillars-grid { grid-template-columns: 1fr; }
+      .pillar-card { min-height: 200px; gap: 28px; }
+      .install-strip { grid-template-columns: 1fr; }
+      .cinema-feature-media { aspect-ratio: 16 / 11; }
+      .footer-main { padding-top: 200px; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      .statement-line .ring-o::before,
+      .live-dot { animation: none; }
+      video { display: none !important; }
+      .hero-still, .film-still { display: block !important; }
+    }
+  </style>
+</head>
+<body>
+  <!-- TOP VERNIER PROGRESS RULER + FIXED MINIMALIST NAV -->
+  <header class="chrome-top on-dark" id="chrome-top">
+    <div class="ruler-bar" aria-hidden="true">
+      <div class="ruler-track"></div>
+      <div class="ruler-fill" id="ruler-fill"></div>
+    </div>
+    <nav class="nav-bar" aria-label="Primary">
+      <a class="brand-wordmark" href="#top">
+        <span>PADRAW</span>
+        <span class="brand-dot" aria-hidden="true"></span>
+      </a>
+      <div class="nav-right">
+        <div class="nav-links">
+          <a href="#wheel" data-i18n="nav.modes">发射轮</a>
+          <a href="#sandbox" data-i18n="nav.sandbox">交互体验</a>
+          <a href="#mechanism" data-i18n="nav.mechanism">工作原理</a>
+          <a href="#films" data-i18n="nav.films">演示</a>
+          <a href="https://github.com/AIBOYANG/padraw" target="_blank" rel="noopener">GITHUB</a>
+        </div>
+        <button type="button" class="lang-toggle" id="lang-btn" aria-label="Switch language">EN</button>
+        <a class="nav-cta js-download-link" href="https://github.com/AIBOYANG/padraw/releases/latest" target="_blank" rel="noopener" data-i18n="nav.download">下载 DMG</a>
+      </div>
+    </nav>
+  </header>
+
+  <main id="top">
+    <!-- BAND 1 · FULL-BLEED CINEMA THAT SHRINKS ONTO #F4F4F4 SHEET ON SCROLL -->
+    <section class="hero-scroll-stage" id="hero-stage" aria-label="Padraw hero">
+      <div class="hero-sticky">
+        <div class="hero-backdrop-dark" aria-hidden="true"></div>
+
+        <div class="hero-reveal-caption" aria-hidden="true">
+          <p data-i18n="hero.caption">Mac 呼出，iPad 落笔。</p>
+          <span class="sub-kbd" data-i18n="hero.captionSub">⌥ SPACE · MACOS 15+</span>
+        </div>
+
+        <div class="hero-cinema-box">
+          <video id="hero-video" autoplay muted loop playsinline preload="auto" poster="./assets/padraw-poster.webp">
+            <source src="./assets/padraw-hero-av1.mp4" type='video/mp4; codecs="av01.0.08M.08"'>
+            <source src="./assets/padraw-hero-h264.mp4" type="video/mp4">
+          </video>
+          <img class="hero-still" src="./assets/padraw-poster.webp" alt="Padraw Mac to iPad sketching flow">
+          <div class="hero-cinema-veil" aria-hidden="true"></div>
+
+          <button type="button" class="hero-play-btn" id="hero-play-btn" data-i18n="video.pause">暂停</button>
+
+          <div class="hero-telemetry">
+            <div class="tel-left">
+              <span class="tel-dot" aria-hidden="true"></span>
+              <span data-i18n="hero.telLeft">MACOS 15+ · IPAD 连续互通</span>
+            </div>
+            <div class="tel-right">
+              <div>
+                <div data-i18n="hero.telR1">按住 ⌥ SPACE 唤起</div>
+                <div class="js-ver-short">PADRAW V0.1.1</div>
+              </div>
+              <span class="tel-corners" aria-hidden="true"></span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- BAND 2 · MONUMENTAL CONDENSED STATEMENT WITH LUMINOUS RING -->
+    <section class="sec-statement" aria-label="Core value">
+      <div class="wrap">
+        <div class="statement-stack">
+          <div class="statement-line lit" data-i18n="stmt.l1">DRAW ON IPAD</div>
+          <div class="statement-line">
+            <span data-i18n="stmt.l2a">PASTE</span>
+            <span class="ring-o" aria-hidden="true"></span>
+            <span data-i18n="stmt.l2b">N MAC.</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- BAND 3 · LAUNCH WHEEL INSTRUMENT STAGE (Eclipse Wireframe Globe Aesthetic) -->
+    <section class="sec-instrument" id="wheel">
+      <div class="wrap">
+        <div class="instrument-grid">
+          <div class="instrument-left">
+            <div class="instrument-meta">
+              <span class="eyebrow">
+                <span class="eyebrow-dot" aria-hidden="true"></span>
+                <span data-i18n="wheel.eyebrow">LAUNCH WHEEL · 01 / 03</span>
+              </span>
+              <p class="instrument-copy">
+                <span data-i18n="wheel.lead1">按住 ⌥ Space，滑选开画。</span>
+                <span class="dim" data-i18n="wheel.lead2">空白画纸、框选截图、剪贴板图片。</span>
+              </p>
+            </div>
+
+            <div class="instrument-readout">
+              <span class="kbd-light">⌥ Space</span>
+              <span data-i18n="wheel.activeLabel">当前选中</span>
+              <strong id="wheel-active-readout">空白画纸 · BLANK SHEET</strong>
+            </div>
+          </div>
+
+          <div class="instrument-right">
+            <h2 class="instrument-display" data-i18n="wheel.display">RELEASE TO DRAW.</h2>
+
+            <div class="orbit-frame">
+              <!-- Architectural Hairline Coordinate Rings (Eclipse Wireframe Aesthetic) -->
+              <svg class="orbit-wireframe" viewBox="0 0 560 520" aria-hidden="true">
+                <g fill="none" stroke="rgba(12,12,12,0.13)" stroke-width="1">
+                  <circle cx="280" cy="248" r="218"/>
+                  <circle cx="280" cy="248" r="176" stroke-dasharray="3 5"/>
+                  <ellipse cx="280" cy="248" rx="218" ry="82"/>
+                  <ellipse cx="280" cy="248" rx="82" ry="218"/>
+                  <line x1="280" y1="16" x2="280" y2="480" stroke-opacity="0.45"/>
+                  <line x1="48" y1="248" x2="512" y2="248" stroke-opacity="0.45"/>
+                </g>
+                <!-- Subtle soft sky glow behind bottom-right arc -->
+                <defs>
+                  <radialGradient id="orbitBlueGlow" cx="62%" cy="62%" r="48%">
+                    <stop offset="0%" stop-color="#4d80e6" stop-opacity="0.14"/>
+                    <stop offset="100%" stop-color="#4d80e6" stop-opacity="0"/>
+                  </radialGradient>
+                </defs>
+                <circle cx="280" cy="248" r="217" fill="url(#orbitBlueGlow)"/>
+                <!-- Telemetry coordinate nodes for the 3 sectors -->
+                <g id="orbit-nodes">
+                  <circle cx="280" cy="30" r="3" fill="#0c0c0c"/>
+                  <text class="orbit-node-label active" id="onode-blank" x="292" y="34">01 / BLANK SHEET · 270°</text>
+
+                  <circle cx="468" cy="356" r="3" fill="#0c0c0c"/>
+                  <text class="orbit-node-label" id="onode-region" x="394" y="378">02 / REGION · 030°</text>
+
+                  <circle cx="92" cy="356" r="3" fill="#0c0c0c"/>
+                  <text class="orbit-node-label" id="onode-clipboard" x="28" y="378">03 / CLIPBOARD · 150°</text>
+                </g>
+              </svg>
+
+              <!-- REAL Padraw 248x248 Launch Wheel (FloatingPetalsWheelView & LiquidGlassWheelView) -->
+              <div class="wheel-stage" id="wheel-stage">
+                <svg class="wheel-svg has-active" id="wheel-svg" viewBox="0 0 248 248" role="group" aria-label="Padraw Launch Wheel">
+                  <defs>
+                    <radialGradient id="fpFillIdle" cx="50%" cy="50%" r="50%">
+                      <stop offset="0%" stop-color="#14171f" stop-opacity="0.93"/>
+                      <stop offset="100%" stop-color="#07080c" stop-opacity="0.97"/>
+                    </radialGradient>
+                    <radialGradient id="fpFillActive" cx="50%" cy="50%" r="50%">
+                      <stop offset="0%" stop-color="#2c3342" stop-opacity="0.96"/>
+                      <stop offset="100%" stop-color="#141821" stop-opacity="0.98"/>
+                    </radialGradient>
+                    <linearGradient id="specIdle" x1="0%" y1="0%" x2="0%" y2="100%">
+                      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.26"/>
+                      <stop offset="50%" stop-color="#ffffff" stop-opacity="0.09"/>
+                      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.04"/>
+                    </linearGradient>
+                    <linearGradient id="specActive" x1="0%" y1="0%" x2="0%" y2="100%">
+                      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.62"/>
+                      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.20"/>
+                    </linearGradient>
+                    <radialGradient id="lgDiscFill" cx="50%" cy="50%" r="50%">
+                      <stop offset="22%" stop-color="#0f1218" stop-opacity="0.93"/>
+                      <stop offset="100%" stop-color="#050608" stop-opacity="0.98"/>
+                    </radialGradient>
+                    <linearGradient id="lgDomeSheen" x1="0%" y1="0%" x2="0%" y2="55%">
+                      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.12"/>
+                      <stop offset="55%" stop-color="#ffffff" stop-opacity="0.02"/>
+                      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+                    </linearGradient>
+                    <radialGradient id="lgHighlightWedge" cx="50%" cy="50%" r="50%">
+                      <stop offset="22%" stop-color="#ffffff" stop-opacity="0.08"/>
+                      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.23"/>
+                    </radialGradient>
+                    <radialGradient id="hubFill" cx="50%" cy="20%" r="75%">
+                      <stop offset="0%" stop-color="#171b24" stop-opacity="0.98"/>
+                      <stop offset="100%" stop-color="#07080b" stop-opacity="0.99"/>
+                    </radialGradient>
+                    <filter id="petalShadow" x="-24%" y="-24%" width="148%" height="148%">
+                      <feDropShadow dx="0" dy="8" stdDeviation="8" flood-color="#000000" flood-opacity="0.28"/>
+                      <feDropShadow dx="0" dy="2" stdDeviation="2.5" flood-color="#000000" flood-opacity="0.22"/>
+                    </filter>
+                    <filter id="arcGlow" x="-25%" y="-25%" width="150%" height="150%">
+                      <feGaussianBlur stdDeviation="2.2" result="b"/>
+                      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+                    </filter>
+                  </defs>
+
+                  <g class="fp-layer" id="fp-layer"></g>
+
+                  <g class="lg-layer" id="lg-layer">
+                    <circle cx="124" cy="124" r="98" fill="url(#lgDiscFill)" filter="url(#petalShadow)"/>
+                    <circle cx="124" cy="124" r="97" fill="url(#lgDomeSheen)"/>
+                    <circle cx="124" cy="124" r="98" fill="none" stroke="rgba(0,0,0,0.45)" stroke-width="1"/>
+                    <circle cx="124" cy="124" r="97.5" fill="none" stroke="url(#specIdle)" stroke-width="1"/>
+                    <g class="lg-rot" id="lg-rot" style="transform: rotate(270deg)">
+                      <path id="lg-wedge-path" fill="url(#lgHighlightWedge)"/>
+                      <path id="lg-arc-path" fill="none" stroke="rgba(255,255,255,0.92)" stroke-width="2.4" stroke-linecap="round" filter="url(#arcGlow)"/>
+                    </g>
+                    <g id="lg-dividers" stroke="rgba(255,255,255,0.12)" stroke-width="0.75" stroke-linecap="round"></g>
+                    <g id="lg-sectors"></g>
+                  </g>
+
+                  <g class="wheel-hub-group" id="wheel-hub">
+                    <circle cx="124" cy="124" r="22" fill="url(#hubFill)" filter="url(#petalShadow)"/>
+                    <circle cx="124" cy="124" r="22" fill="none" stroke="rgba(0,0,0,0.45)" stroke-width="0.9"/>
+                    <circle cx="124" cy="124" r="21.4" fill="none" stroke="url(#specActive)" stroke-width="0.9"/>
+                    <g class="hub-x" stroke="rgba(255,255,255,0.82)" stroke-width="1.5" stroke-linecap="round">
+                      <line x1="120.5" y1="120.5" x2="127.5" y2="127.5"/>
+                      <line x1="127.5" y1="120.5" x2="120.5" y2="127.5"/>
+                    </g>
+                    <text class="hub-cancel-txt" x="124" y="135.5" fill="rgba(255,255,255,0.85)" font-size="8" font-weight="500" text-anchor="middle" data-i18n="wheel.cancel">取消</text>
+                  </g>
+
+                  <g class="wheel-pip" id="wheel-pip-fp">
+                    <rect x="-3.25" y="-1.1" width="6.5" height="2.2" rx="1.1" fill="rgba(255,255,255,0.94)" filter="url(#arcGlow)"/>
+                  </g>
+                  <g class="wheel-pip" id="wheel-pip-lg" style="opacity:0">
+                    <circle cx="0" cy="0" r="2.3" fill="rgba(255,255,255,0.95)" filter="url(#arcGlow)"/>
+                  </g>
+                </svg>
+              </div>
+
+              <div class="wheel-toolbar" id="wheel-style-switch" role="group" aria-label="Launch wheel style">
+                <span class="wheel-style-thumb" aria-hidden="true"></span>
+                <button type="button" class="wheel-style-btn active" data-wstyle="petals" data-i18n="wheel.petals">浮空花瓣</button>
+                <button type="button" class="wheel-style-btn" data-wstyle="glass" data-i18n="wheel.glass">液态深玻</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- BAND 4 · SPLIT ARCHITECTURAL INTERACTIVE TABS (Eclipse section_tabs) -->
+    <section class="sec-tabs" id="sandbox">
+      <div class="wrap">
+        <div class="split-panel">
+          <!-- LEFT: Dark studio frame with top-left Eclipse tabs + real interactive Stage -->
+          <div class="split-media">
+            <div class="eclipse-tabs" role="tablist" aria-label="Padraw entry modes">
+              <button type="button" class="e-tab active" role="tab" aria-selected="true" data-mode="blank" data-i18n="mode.blank">空白画纸</button>
+              <button type="button" class="e-tab" role="tab" aria-selected="false" data-mode="region" data-i18n="mode.region">框选截图</button>
+              <button type="button" class="e-tab" role="tab" aria-selected="false" data-mode="clipboard" data-i18n="mode.clip">剪贴板图片</button>
+            </div>
+
+            <div class="sandbox-host">
+              <!-- SCENE 1 · BLANK SHEET -->
+              <div class="sandbox-scene" id="scene-blank">
+                <div class="padraw-window" id="blank-win">
+                  <div class="pw-topbar">
+                    <div class="pw-status" id="blank-status">
+                      <span class="live-dot"></span>
+                      <span id="blank-status-txt" data-i18n="stage.syncing">正在同步绘制 · iPad Pro</span>
+                    </div>
+                    <div class="pw-actions" id="blank-top-live">
+                      <button type="button" class="pw-btn" id="blank-clear-btn" data-i18n="stage.reset">重写</button>
+                      <button type="button" class="pw-btn primary" id="blank-finish-btn" data-i18n="stage.finish">完成</button>
+                    </div>
+                    <div class="pw-actions" id="blank-top-done" hidden>
+                      <button type="button" class="pw-btn" id="blank-crop-toggle" data-i18n="stage.cropped">已自动裁边</button>
+                      <span class="pw-drag-hint" data-i18n="stage.dragHint">可拖出图片</span>
+                    </div>
+                  </div>
+
+                  <div class="blank-canvas-host" id="blank-host">
+                    <div class="blank-sheet-frame" id="blank-sheet-frame">
+                      <canvas id="blank-canvas" width="680" height="310"></canvas>
+                      <div class="blank-guide-ring"></div>
+                    </div>
+                    <span class="blank-hint-chip" data-i18n="stage.drawHint">按住画布可添几笔</span>
+                    <span class="blank-crop-badge" id="blank-crop-dim">AUTO-CROPPED</span>
+                  </div>
+
+                  <div class="pw-footbar" id="blank-foot" hidden>
+                    <div class="pw-actions">
+                      <button type="button" class="pw-btn" id="blank-save-btn" data-i18n="stage.save">保存</button>
+                      <button type="button" class="pw-btn" id="blank-resume-btn" data-i18n="stage.resume">补两笔</button>
+                      <button type="button" class="pw-btn" id="blank-copy-btn" data-i18n="stage.copy">复制</button>
+                    </div>
+                    <button type="button" class="pw-btn danger" id="blank-discard-btn" data-i18n="stage.discard">放弃</button>
+                  </div>
+                </div>
+
+                <div class="tone-strip">
+                  <span data-i18n="tone.label">画纸底色</span>
+                  <div class="tone-pills" role="group" aria-label="Sheet tone">
+                    <button type="button" class="tone-pill active" data-tone="black"><span class="tone-swatch" style="background:#06070a"></span><span data-i18n="tone.black">纯黑</span></button>
+                    <button type="button" class="tone-pill" data-tone="white"><span class="tone-swatch" style="background:#ffffff"></span><span data-i18n="tone.white">纯白</span></button>
+                    <button type="button" class="tone-pill" data-tone="warm"><span class="tone-swatch" style="background:#f2f0ea"></span><span data-i18n="tone.warm">浅灰白</span></button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- SCENE 2 · REGION CAPTURE -->
+              <div class="sandbox-scene" id="scene-region" hidden>
+                <div class="region-desk" id="region-desk">
+                  <div class="mini-mac-bar">
+                    <div class="mac-dots">
+                      <i style="background:#ff5f57"></i>
+                      <i style="background:#febc2e"></i>
+                      <i style="background:#28c840"></i>
+                    </div>
+                    <span>latency.ts</span>
+                    <span class="focus-pill" data-i18n="region.focus">原窗口保持焦点</span>
+                  </div>
+                  <svg class="region-workspace-svg" viewBox="0 0 680 364" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+                    <rect x="0" y="0" width="212" height="364" fill="#090c12"/>
+                    <line x1="212" y1="0" x2="212" y2="364" stroke="rgba(255,255,255,0.07)"/>
+                    <g font-family="JetBrains Mono, ui-monospace, monospace" font-size="10.5" fill="rgba(244,245,247,0.38)">
+                      <text x="16" y="34">01 <tspan fill="#7dd3fc">const</tspan> cache = <tspan fill="#a5b4fc">new</tspan> LRU(512)</text>
+                      <text x="16" y="58">02 <tspan fill="#7dd3fc">export</tspan> <tspan fill="#fde68a">handle</tspan>(req) {</text>
+                      <text x="16" y="82">03   <tspan fill="#7dd3fc">const</tspan> hit = cache.get(req)</text>
+                      <text x="16" y="106">04   <tspan fill="#7dd3fc">if</tspan> (hit) <tspan fill="#f9a8d4">return</tspan> hit</text>
+                      <text x="16" y="130">05   <tspan fill="rgba(244,245,247,0.22)">// p99 spike 14:20</tspan></text>
+                      <text x="16" y="154">06   <tspan fill="#f9a8d4">return</tspan> fetchUpstream(req)</text>
+                      <text x="16" y="178">07 }</text>
+                    </g>
+                    <g stroke="rgba(255,255,255,0.07)" stroke-width="1">
+                      <line x1="238" y1="84" x2="650" y2="84"/>
+                      <line x1="238" y1="152" x2="650" y2="152"/>
+                      <line x1="238" y1="220" x2="650" y2="220"/>
+                      <line x1="238" y1="288" x2="650" y2="288"/>
+                    </g>
+                    <text x="238" y="44" fill="rgba(244,245,247,0.78)" font-size="12.5" font-weight="600">Gateway Latency p99</text>
+                    <text x="580" y="44" fill="#8fedff" font-family="JetBrains Mono, monospace" font-size="12">184.2 ms</text>
+                    <defs>
+                      <linearGradient id="spikeFill" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stop-color="#8fedff" stop-opacity="0.28"/>
+                        <stop offset="100%" stop-color="#8fedff" stop-opacity="0"/>
+                      </linearGradient>
+                    </defs>
+                    <path d="M 244 260 C 310 250, 372 238, 424 224 C 452 214, 468 102, 488 102 C 508 102, 526 204, 566 218 L 644 210 L 644 288 L 244 288 Z" fill="url(#spikeFill)"/>
+                    <path d="M 244 260 C 310 250, 372 238, 424 224 C 452 214, 468 102, 488 102 C 508 102, 526 204, 566 218 L 644 210" fill="none" stroke="#f4f5f7" stroke-width="2.2" stroke-linecap="round"/>
+                  </svg>
+
+                  <div class="region-marquee-live visible" id="region-marquee" style="left:36%;top:18%;width:55%;height:56%">
+                    <span class="region-dim-tag" id="region-dim-tag">542 × 318</span>
+                  </div>
+
+                  <div class="padraw-window region-floating-stage open drawn" id="region-stage">
+                    <div class="pw-topbar">
+                      <div class="pw-status is-done">
+                        <span id="region-stage-txt" data-i18n="stage.done">已完成 · 已复制</span>
+                      </div>
+                      <span class="pw-drag-hint">⌘V</span>
+                    </div>
+                    <div class="region-stage-body">
+                      <svg id="region-stage-svg" viewBox="236 58 346 196" width="100%" height="100%" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
+                        <rect x="236" y="58" width="346" height="196" fill="#0b0e14"/>
+                        <g stroke="rgba(255,255,255,0.08)" stroke-width="1">
+                          <line x1="244" y1="90" x2="574" y2="90"/>
+                          <line x1="244" y1="146" x2="574" y2="146"/>
+                          <line x1="244" y1="202" x2="574" y2="202"/>
+                        </g>
+                        <path d="M 248 228 C 308 220, 368 210, 424 198 C 452 190, 468 96, 488 96 C 508 96, 524 186, 568 198" fill="none" stroke="#f4f5f7" stroke-width="2.4" stroke-linecap="round"/>
+                        <path class="region-stroke-path" d="M 488 74 C 520 72, 532 110, 514 130 C 492 148, 456 142, 450 114 C 446 88, 464 74, 492 76" fill="none" stroke="#8fedff" stroke-width="3.2" stroke-linecap="round"/>
+                        <path class="region-stroke-path" style="transition-delay:220ms" d="M 378 134 Q 410 116 442 112 M 434 104 L 444 112 L 434 120" fill="none" stroke="#8fedff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+                        <text class="region-stroke-label" x="262" y="140" fill="#8fedff" font-family="JetBrains Mono, monospace" font-size="18" font-weight="600">p99 spike!</text>
+                      </svg>
+                    </div>
+                  </div>
+                </div>
+                <div class="tone-strip">
+                  <span data-i18n="region.dragHint">在上方画面按住拖出任意矩形区域</span>
+                  <button type="button" class="tone-pill" id="region-replay-btn" data-i18n="stage.replay">重演框选</button>
+                </div>
+              </div>
+
+              <!-- SCENE 3 · CLIPBOARD IMAGE -->
+              <div class="sandbox-scene" id="scene-clipboard" hidden>
+                <div class="clip-wrap">
+                  <div class="padraw-window clip-stage-win" id="clip-win">
+                    <div class="pw-topbar">
+                      <div class="pw-status" id="clip-status">
+                        <span class="live-dot" id="clip-live-dot"></span>
+                        <span id="clip-status-txt" data-i18n="stage.syncing">正在同步绘制 · iPad Pro</span>
+                      </div>
+                      <div class="pw-actions">
+                        <button type="button" class="pw-btn" id="clip-reopen-btn" hidden data-i18n="stage.reopen">重新唤起</button>
+                        <button type="button" class="pw-btn primary" id="clip-finish-btn" data-i18n="stage.finish">完成</button>
+                        <button type="button" class="pw-btn danger" id="clip-discard-btn" data-i18n="stage.discard">放弃</button>
+                      </div>
+                    </div>
+
+                    <div class="clip-art-body">
+                      <svg viewBox="0 0 540 184" width="100%" height="100%" aria-hidden="true">
+                        <rect x="16" y="12" width="508" height="160" rx="10" fill="#10131a" stroke="rgba(255,255,255,0.1)"/>
+                        <g fill="#171b24" stroke="rgba(255,255,255,0.16)" stroke-width="1.2">
+                          <rect x="42" y="64" width="96" height="54" rx="8"/>
+                          <rect x="194" y="64" width="118" height="54" rx="8"/>
+                          <rect x="370" y="40" width="124" height="38" rx="7"/>
+                          <rect x="370" y="100" width="124" height="38" rx="7"/>
+                        </g>
+                        <g stroke="rgba(255,255,255,0.3)" stroke-width="1.4" fill="none" stroke-linecap="round">
+                          <path d="M 138 91 L 190 91 M 184 86 L 191 91 L 184 96"/>
+                          <path d="M 312 82 L 366 60 M 312 100 L 366 118"/>
+                        </g>
+                        <g fill="rgba(244,245,247,0.84)" font-family="JetBrains Mono, monospace" font-size="11.5" text-anchor="middle">
+                          <text x="90" y="95">Client</text>
+                          <text x="253" y="95">Token Auth</text>
+                          <text x="432" y="63">Redis Cache</text>
+                          <text x="432" y="123">Postgres DB</text>
+                        </g>
+                        <path class="clip-stroke" d="M 186 58 C 226 44, 312 48, 320 80 C 326 110, 292 132, 238 128 C 190 125, 172 96, 186 62" fill="none" stroke="#8fedff" stroke-width="2.8" stroke-linecap="round"/>
+                        <path class="clip-stroke" d="M 292 56 Q 330 38 362 50 M 354 43 L 364 51 L 353 55" fill="none" stroke="#ff7a8a" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+                        <text class="clip-stroke" x="234" y="36" fill="#ff7a8a" font-family="JetBrains Mono, monospace" font-size="12.5" font-weight="600">hit cache first!</text>
+                      </svg>
+                    </div>
+                  </div>
+
+                  <div class="clip-dock" id="clip-dock">
+                    <div class="clip-dock-left">
+                      <div class="clip-thumb" aria-hidden="true">
+                        <svg viewBox="0 0 120 76" width="100%" height="100%">
+                          <rect x="0" y="0" width="120" height="76" fill="#10131a"/>
+                          <g fill="#1c2230" stroke="rgba(255,255,255,0.22)" stroke-width="1">
+                            <rect x="8" y="25" width="22" height="24" rx="3"/>
+                            <rect x="42" y="25" width="28" height="24" rx="3"/>
+                            <rect x="82" y="15" width="30" height="18" rx="3"/>
+                            <rect x="82" y="42" width="30" height="18" rx="3"/>
+                          </g>
+                          <g class="thumb-marks" fill="none" stroke-linecap="round">
+                            <ellipse cx="56" cy="37" rx="18" ry="15" stroke="#8fedff" stroke-width="2.2"/>
+                            <path d="M 65 22 Q 74 16 81 20" stroke="#ff7a8a" stroke-width="2"/>
+                          </g>
+                        </svg>
+                      </div>
+                      <div>
+                        <div class="clip-dock-k" data-i18n="clip.dockK">MACOS 系统剪贴板</div>
+                        <div class="clip-dock-v" id="clip-dock-name">auth-flow.png</div>
+                      </div>
+                    </div>
+                    <span class="clip-badge" id="clip-badge" data-i18n="clip.stateOrig">开画前原图</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- RIGHT: Eclipse signature atmospheric ice-blue-to-white panel -->
+          <div class="split-copy">
+            <div class="split-copy-top">
+              <h3 id="mode-copy-h">画完自动裁边。</h3>
+              <p id="mode-copy-p">纯黑、纯白、浅灰白三色画纸。收笔去边框，按笔迹裁切写入剪贴板。</p>
+            </div>
+
+            <div class="split-copy-bottom">
+              <span class="split-hint-mono" id="mode-hint-mono">01 / BLANK SHEET</span>
+              <a class="btn-silver js-download-link" href="https://github.com/AIBOYANG/padraw/releases/latest" target="_blank" rel="noopener">
+                <span data-i18n="cta.downloadShort">下载 PADRAW .DMG</span>
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4"/></svg>
+              </a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- BAND 5 · 2x2 ARCHITECTURAL PILLARS GRID (Eclipse section_process) -->
+    <section class="sec-pillars" id="mechanism">
+      <div class="wrap">
+        <div class="pillars-layout">
+          <div class="pillars-sticky">
+            <span class="eyebrow">
+              <span class="eyebrow-dot" aria-hidden="true"></span>
+              <span data-i18n="pil.eyebrow">WHAT CHANGES</span>
+            </span>
+            <h2>
+              <span data-i18n="pil.h2a">少切一次窗口，</span><br>
+              <span class="dim" data-i18n="pil.h2b">画完直接粘贴。</span>
+            </h2>
+          </div>
+
+          <div class="pillars-grid">
+            <article class="pillar-card">
+              <div>
+                <div class="pillar-num">01</div>
+                <h3 data-i18n="pil.t1">系统原生通道</h3>
+              </div>
+              <p data-i18n="pil.d1">Apple 连续互通直连。iPad 免装 App，本地运行。</p>
+            </article>
+
+            <article class="pillar-card">
+              <div>
+                <div class="pillar-num">02</div>
+                <h3 data-i18n="pil.t2">不抢焦点</h3>
+              </div>
+              <p data-i18n="pil.d2">非激活悬浮画框。写代码或开会时，原窗口始终保持焦点。</p>
+            </article>
+
+            <article class="pillar-card">
+              <div>
+                <div class="pillar-num">03</div>
+                <h3 data-i18n="pil.t3">收笔即贴</h3>
+              </div>
+              <p data-i18n="pil.d3">完成即写入剪贴板，按 ⌘V 粘贴。点补两笔推回 iPad 继续改。</p>
+            </article>
+
+            <article class="pillar-card">
+              <div>
+                <div class="pillar-num">04</div>
+                <h3 data-i18n="pil.t4">归档与还原</h3>
+              </div>
+              <p data-i18n="pil.d4">本地保存 PNG。放弃草稿时自动恢复原剪贴板。</p>
+            </article>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- BAND 6 · WIDE DARK REAL PRODUCT FILMS CARD (Eclipse section-team) -->
+    <section class="sec-films" id="films">
+      <div class="wrap">
+        <div class="cinema-feature">
+          <div class="cinema-feature-media">
+            <video id="film-video" autoplay muted loop playsinline preload="metadata" poster="./assets/padraw-act1-poster.webp">
+              <source src="./assets/padraw-act1-architecture-av1.mp4" type='video/mp4; codecs="av01.0.08M.08"'>
+              <source src="./assets/padraw-act1-architecture-h264.mp4" type="video/mp4">
+            </video>
+            <img class="film-still" id="film-still" src="./assets/padraw-act1-poster.webp" alt="Padraw recording" hidden>
+            <div class="cinema-feature-veil" aria-hidden="true"></div>
+          </div>
+
+          <div class="cinema-overlay">
+            <div class="cinema-top-row">
+              <div class="eclipse-tabs" role="tablist" aria-label="Product demo clips">
+                <button type="button" class="e-tab active" data-clip="act1" data-i18n="film.c1">01 空白画纸 · 架构草图</button>
+                <button type="button" class="e-tab" data-clip="act2" data-i18n="film.c2">02 框选截图 · 图表圈画</button>
+              </div>
+              <button type="button" class="e-tab" id="film-play-btn" data-i18n="video.pause">暂停</button>
+            </div>
+
+            <div class="cinema-bottom-row">
+              <div class="cinema-copy">
+                <h3 id="film-title" data-i18n="film.t1">空白画纸 · 架构草图</h3>
+              </div>
+              <a class="btn-silver" href="https://github.com/AIBOYANG/padraw" target="_blank" rel="noopener">
+                <span data-i18n="film.source">查看 GITHUB 源码</span>
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4"/></svg>
+              </a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- BAND 7 · ATMOSPHERIC BLUE-WASH DOWNLOAD BANNER + 3-STEP INSTALL -->
+    <section class="sec-download" id="download">
+      <div class="wrap">
+        <div class="download-banner">
+          <div class="download-banner-copy">
+            <h2 data-i18n="dl.h2">下载 Padraw。</h2>
+            <p data-i18n="dl.desc">macOS 15+ 通用版，配合同 Apple ID 的 iPad 使用。开源免费。</p>
+          </div>
+          <div class="download-banner-actions">
+            <a class="btn-silver js-download-link" id="main-download-btn" href="https://github.com/AIBOYANG/padraw/releases/latest" target="_blank" rel="noopener">
+              <span id="main-download-label" data-i18n="dl.btn">下载最新版本 .DMG</span>
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3v9M4 8l4 4 4-4"/></svg>
+            </a>
+            <span class="release-meta" id="release-meta" data-i18n="dl.metaDefault">GitHub Releases · 自动获取最新 .dmg</span>
+          </div>
+        </div>
+
+        <div class="install-strip">
+          <div class="install-step">
+            <div class="step-k">01 / INSTALL</div>
+            <h4 data-i18n="st.t1">拖入应用程序</h4>
+            <p data-i18n="st.d1">打开 DMG，拖入「应用程序」。</p>
+          </div>
+          <div class="install-step">
+            <div class="step-k">02 / PERMISSIONS</div>
+            <h4 data-i18n="st.t2">授予权限</h4>
+            <p data-i18n="st.d2">开启辅助功能与屏幕录制。</p>
+          </div>
+          <div class="install-step">
+            <div class="step-k">03 / CONTINUITY</div>
+            <h4 data-i18n="st.t3">⌥ Space 开画</h4>
+            <p data-i18n="st.d3">同 Apple ID，开启蓝牙与 Wi-Fi。</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- BAND 8 · MONUMENTAL GHOSTED DISPLAY STRIP -->
+    <section class="sec-marquee" aria-hidden="true">
+      <div class="ghost-wording" id="ghost-wording">DRAWN ON IPAD. PASTED ON MAC. DRAWN ON IPAD.</div>
+    </section>
+  </main>
+
+  <!-- BAND 9 · LUMINOUS HALFTONE RING ATMOSPHERIC FOOTER -->
+  <footer class="footer-eclipse" id="footer">
+    <canvas id="eclipse-canvas" aria-hidden="true"></canvas>
+    <div class="wrap footer-inner">
+      <div class="footer-main">
+        <p class="footer-tagline" data-i18n="foot.tag">iPad 落笔，Mac 粘贴。</p>
+
+        <div class="footer-cols">
+          <div class="footer-col">
+            <h5 data-i18n="foot.c1">产品</h5>
+            <ul>
+              <li><a href="#wheel" data-i18n="nav.modes">发射轮</a></li>
+              <li><a href="#sandbox" data-i18n="nav.sandbox">交互体验</a></li>
+              <li><a href="#mechanism" data-i18n="nav.mechanism">工作原理</a></li>
+              <li><a href="#films" data-i18n="nav.films">演示</a></li>
+            </ul>
+          </div>
+          <div class="footer-col">
+            <h5 data-i18n="foot.c2">获取</h5>
+            <ul>
+              <li><a class="js-download-link" href="https://github.com/AIBOYANG/padraw/releases/latest" target="_blank" rel="noopener" data-i18n="foot.latest">最新 DMG 安装包</a></li>
+              <li><a href="https://github.com/AIBOYANG/padraw/releases" target="_blank" rel="noopener" data-i18n="foot.releases">历史版本</a></li>
+              <li><a href="https://github.com/AIBOYANG/padraw/issues" target="_blank" rel="noopener" data-i18n="foot.issues">问题反馈</a></li>
+            </ul>
+          </div>
+          <div class="footer-col">
+            <h5>GitHub</h5>
+            <ul>
+              <li><a href="https://github.com/AIBOYANG/padraw" target="_blank" rel="noopener">AIBOYANG/padraw</a></li>
+              <li><a href="https://github.com/AIBOYANG/padraw/blob/main/LICENSE" target="_blank" rel="noopener">MIT License</a></li>
+            </ul>
+          </div>
+        </div>
+      </div>
+
+      <div class="footer-bottom">
+        <span>© 2026 PADRAW · MACOS MENU BAR CONTINUITY SKETCHING</span>
+        <div class="footer-glyphs" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="10" cy="10" r="7"/><circle cx="10" cy="10" r="2.2"/></svg>
+          <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="3" y="4" width="14" height="12" rx="2"/><path d="M7 10h6"/></svg>
+          <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M5 14L14 5M14 5H8M14 5v6"/></svg>
+        </div>
+        <span class="js-ver-short">RELEASE V0.1.1</span>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    (() => {
+      'use strict';
+
+      const REPO = 'AIBOYANG/padraw';
+      const REDUCED_MOTION = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      let lang = 'zh';
+      let currentMode = 'blank';
+      let currentWheelStyle = 'petals';
+      let currentClip = 'act1';
+
+      /* =======================================================================
+         UNSLOPPED BILINGUAL COPY DICTIONARY
+      ======================================================================= */
+      const I18N = {
+        zh: {
+          'nav.modes': '发射轮',
+          'nav.sandbox': '交互体验',
+          'nav.mechanism': '工作原理',
+          'nav.films': '演示',
+          'nav.download': '下载 DMG',
+          'hero.caption': 'Mac 呼出，iPad 落笔。',
+          'hero.captionSub': '⌥ SPACE · MACOS 15+',
+          'hero.telLeft': 'MACOS 15+ · IPAD 连续互通',
+          'hero.telR1': '按住 ⌥ SPACE 唤起',
+          'video.pause': '暂停',
+          'video.play': '播放',
+          'stmt.l1': 'DRAW ON IPAD',
+          'stmt.l2a': 'PASTE',
+          'stmt.l2b': 'N MAC.',
+          'wheel.eyebrow': 'LAUNCH WHEEL · 01 / 03',
+          'wheel.lead1': '按住 ⌥ Space，滑选开画。',
+          'wheel.lead2': '空白画纸、框选截图、剪贴板图片。',
+          'wheel.activeLabel': '当前选中',
+          'wheel.display': 'RELEASE TO DRAW.',
+          'wheel.petals': '浮空花瓣',
+          'wheel.glass': '液态深玻',
+          'wheel.cancel': '取消',
+          'mode.blank': '空白画纸',
+          'mode.region': '框选截图',
+          'mode.clip': '剪贴板图片',
+          'stage.syncing': '正在同步绘制 · iPad Pro',
+          'stage.reset': '重写',
+          'stage.finish': '完成',
+          'stage.cropped': '已自动裁边',
+          'stage.fullsheet': '整张画纸',
+          'stage.dragHint': '可拖出图片',
+          'stage.drawHint': '按住画布可添几笔',
+          'stage.save': '保存',
+          'stage.saved': '已保存',
+          'stage.resume': '补两笔',
+          'stage.copy': '复制',
+          'stage.copied': '已复制',
+          'stage.discard': '放弃',
+          'stage.done': '已完成 · 已复制',
+          'stage.cropToastOn': '已切换为自动裁边 · 剪贴板已更新',
+          'stage.cropToastOff': '已切换为整张画纸 · 剪贴板已更新',
+          'stage.restored': '已放弃 · 剪贴板已还原',
+          'stage.replay': '重演框选',
+          'stage.reopen': '重新唤起',
+          'tone.label': '画纸底色',
+          'tone.black': '纯黑',
+          'tone.white': '纯白',
+          'tone.warm': '浅灰白',
+          'region.focus': '原窗口保持焦点',
+          'region.dragHint': '在上方画面拖出任意区域',
+          'clip.dockK': 'MACOS 系统剪贴板',
+          'clip.stateOrig': '开画前原图',
+          'clip.stateDone': '已写入批注图',
+          'clip.stateRestored': '已恢复开画前原图',
+          'cta.downloadShort': '下载 PADRAW .DMG',
+          'pil.eyebrow': 'WHAT CHANGES',
+          'pil.h2a': '少切一次窗口，',
+          'pil.h2b': '画完直接粘贴。',
+          'pil.t1': '系统原生通道',
+          'pil.d1': 'Apple 连续互通直连。iPad 免装 App，本地运行。',
+          'pil.t2': '不抢焦点',
+          'pil.d2': '非激活悬浮画框。写代码或开会时，原窗口始终保持焦点。',
+          'pil.t3': '收笔即贴',
+          'pil.d3': '完成即写入剪贴板，按 ⌘V 粘贴。点补两笔推回 iPad 继续改。',
+          'pil.t4': '归档与还原',
+          'pil.d4': '本地保存 PNG。放弃草稿时自动恢复原剪贴板。',
+          'film.c1': '01 空白画纸 · 架构草图',
+          'film.c2': '02 框选截图 · 图表圈画',
+          'film.t1': '空白画纸 · 架构草图',
+          'film.t2': '框选截图 · 图表圈画',
+          'film.source': '查看 GITHUB 源码',
+          'dl.h2': '下载 Padraw。',
+          'dl.desc': 'macOS 15+ 通用版，配合同 Apple ID 的 iPad 使用。开源免费。',
+          'dl.btn': '下载最新版本 .DMG',
+          'dl.metaDefault': 'GitHub Releases · 自动获取最新 .dmg',
+          'st.t1': '拖入应用程序',
+          'st.d1': '打开 DMG，拖入「应用程序」。',
+          'st.t2': '授予权限',
+          'st.d2': '开启辅助功能与屏幕录制。',
+          'st.t3': '⌥ Space 开画',
+          'st.d3': '同 Apple ID，开启蓝牙与 Wi-Fi。',
+          'foot.tag': 'iPad 落笔，Mac 粘贴。',
+          'foot.c1': '产品',
+          'foot.c2': '获取',
+          'foot.latest': '最新 DMG 安装包',
+          'foot.releases': '历史版本',
+          'foot.issues': '问题反馈'
+        },
+        en: {
+          'nav.modes': 'WHEEL',
+          'nav.sandbox': 'SANDBOX',
+          'nav.mechanism': 'HOW IT WORKS',
+          'nav.films': 'FILMS',
+          'nav.download': 'DOWNLOAD',
+          'hero.caption': 'Trigger on Mac. Sketch on iPad.',
+          'hero.captionSub': '⌥ SPACE · MACOS 15+',
+          'hero.telLeft': 'MACOS 15+ · IPAD CONTINUITY',
+          'hero.telR1': 'HOLD ⌥ SPACE TO LAUNCH',
+          'video.pause': 'PAUSE',
+          'video.play': 'PLAY',
+          'stmt.l1': 'DRAW ON IPAD',
+          'stmt.l2a': 'PASTE',
+          'stmt.l2b': 'N MAC.',
+          'wheel.eyebrow': 'LAUNCH WHEEL · 01 / 03',
+          'wheel.lead1': 'Hold ⌥ Space. Swipe to draw.',
+          'wheel.lead2': 'Blank sheet, region capture, or clipboard image.',
+          'wheel.activeLabel': 'ACTIVE SECTOR',
+          'wheel.display': 'RELEASE TO DRAW.',
+          'wheel.petals': 'Floating Petals',
+          'wheel.glass': 'Liquid Glass',
+          'wheel.cancel': 'Cancel',
+          'mode.blank': 'Blank Sheet',
+          'mode.region': 'Region Capture',
+          'mode.clip': 'Clipboard Image',
+          'stage.syncing': 'Syncing live · iPad Pro',
+          'stage.reset': 'Reset',
+          'stage.finish': 'Done',
+          'stage.cropped': 'Auto-cropped',
+          'stage.fullsheet': 'Full sheet',
+          'stage.dragHint': 'Drag PNG out',
+          'stage.drawHint': 'Drag on canvas to draw',
+          'stage.save': 'Save',
+          'stage.saved': 'Saved',
+          'stage.resume': 'Resume',
+          'stage.copy': 'Copy',
+          'stage.copied': 'Copied',
+          'stage.discard': 'Discard',
+          'stage.done': 'Done · Copied',
+          'stage.cropToastOn': 'Auto-crop on · Clipboard updated',
+          'stage.cropToastOff': 'Full sheet on · Clipboard updated',
+          'stage.restored': 'Discarded · Clipboard restored',
+          'stage.replay': 'Replay',
+          'stage.reopen': 'Reopen',
+          'tone.label': 'SHEET TONE',
+          'tone.black': 'Black',
+          'tone.white': 'White',
+          'tone.warm': 'Warm gray',
+          'region.focus': 'Host window stays focused',
+          'region.dragHint': 'Drag above to capture a region',
+          'clip.dockK': 'MACOS CLIPBOARD',
+          'clip.stateOrig': 'Original image',
+          'clip.stateDone': 'Annotated image copied',
+          'clip.stateRestored': 'Original image restored',
+          'cta.downloadShort': 'DOWNLOAD .DMG',
+          'pil.eyebrow': 'WHAT CHANGES',
+          'pil.h2a': 'Stay in your app.',
+          'pil.h2b': 'Paste in one step.',
+          'pil.t1': 'Native Continuity',
+          'pil.d1': 'Apple Continuity Markup. No iPad app, no cloud upload.',
+          'pil.t2': 'Non-activating Stage',
+          'pil.d2': 'Floating panel never steals focus from your active Mac app.',
+          'pil.t3': 'Copy or resume',
+          'pil.d3': 'Copies PNG on Done for ⌘V. Click Resume to edit again on iPad.',
+          'pil.t4': 'Archive and restore',
+          'pil.d4': 'Saves PNGs locally. Discarding restores your prior clipboard.',
+          'film.c1': '01 BLANK SHEET · ARCHITECTURE',
+          'film.c2': '02 REGION CAPTURE · CHART MARKUP',
+          'film.t1': 'Blank Sheet · Architecture Sketch',
+          'film.t2': 'Region Capture · Chart Markup',
+          'film.source': 'VIEW ON GITHUB',
+          'dl.h2': 'Download Padraw.',
+          'dl.desc': 'Universal macOS 15+ binary. Works with any iPad on the same Apple ID. Open source.',
+          'dl.btn': 'DOWNLOAD LATEST .DMG',
+          'dl.metaDefault': 'GitHub Releases · Auto-resolves latest .dmg',
+          'st.t1': 'Move to Applications',
+          'st.d1': 'Open DMG and drag Padraw.app in.',
+          'st.t2': 'Approve permissions',
+          'st.d2': 'Allow Accessibility and Screen Recording.',
+          'st.t3': 'Hold ⌥ Space',
+          'st.d3': 'Same Apple ID with Bluetooth and Wi-Fi on.',
+          'foot.tag': 'Draw on iPad. Paste on Mac.',
+          'foot.c1': 'Product',
+          'foot.c2': 'Download',
+          'foot.latest': 'Latest DMG',
+          'foot.releases': 'Releases',
+          'foot.issues': 'Issues'
+        }
+      };
+
+      const MODE_COPY = {
+        blank: {
+          zh: {
+            h: '画完自动裁边。',
+            p: '纯黑、纯白、浅灰白三色画纸。收笔去边框，按笔迹裁切写入剪贴板。',
+            tag: '01 / BLANK SHEET',
+            readout: '空白画纸 · BLANK SHEET'
+          },
+          en: {
+            h: 'Auto-crops to your ink.',
+            p: 'Black, white, or warm gray sheets. Strips guide borders and copies a tight PNG on Done.',
+            tag: '01 / BLANK SHEET',
+            readout: 'BLANK SHEET · 270°'
+          }
+        },
+        region: {
+          zh: {
+            h: '框选截图，不抢焦点。',
+            p: '拖出选区送进 iPad 圈画。悬浮小画框实时同步，原窗口保持焦点。',
+            tag: '02 / REGION CAPTURE',
+            readout: '框选截图 · REGION CAPTURE'
+          },
+          en: {
+            h: 'Capture without losing focus.',
+            p: 'Drag any screen region to iPad. The floating Stage mirrors strokes while your Mac app stays active.',
+            tag: '02 / REGION CAPTURE',
+            readout: 'REGION CAPTURE · 030°'
+          }
+        },
+        clipboard: {
+          zh: {
+            h: '批注剪贴板原图。',
+            p: '直接把剪贴板里的图送进 iPad。开画前自动备份，放弃即还原。',
+            tag: '03 / CLIPBOARD IMAGE',
+            readout: '剪贴板图片 · CLIPBOARD'
+          },
+          en: {
+            h: 'Mark up your clipboard.',
+            p: 'Send copied images straight to iPad. Backed up before sketching and restored on Discard.',
+            tag: '03 / CLIPBOARD IMAGE',
+            readout: 'CLIPBOARD IMAGE · 150°'
+          }
+        }
+      };
+
+      const t = (key) => (I18N[lang] && I18N[lang][key]) || I18N.zh[key] || key;
+
+      /* =======================================================================
+         1. SCROLL ENGINE: VERNIER RULER, HERO SHRINK, NAV THEME, PARALLAX
+      ======================================================================= */
+      const chromeTop = document.getElementById('chrome-top');
+      const rulerFill = document.getElementById('ruler-fill');
+      const heroStage = document.getElementById('hero-stage');
+      const ghostWording = document.getElementById('ghost-wording');
+      const footerEl = document.getElementById('footer');
+
+      let scrollTicking = false;
+      function updateScroll() {
+        scrollTicking = false;
+        const y = window.scrollY;
+        const maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+        const pct = Math.max(0, Math.min(100, (y / maxScroll) * 100));
+        rulerFill.style.setProperty('--scroll-pct', pct.toFixed(2) + '%');
+
+        // Hero shrink progress (0 -> 1 over heroStage scroll travel)
+        const heroTravel = Math.max(1, heroStage.offsetHeight - window.innerHeight);
+        const heroP = REDUCED_MOTION ? 1 : Math.max(0, Math.min(1, y / heroTravel));
+        heroStage.style.setProperty('--hero-p', heroP.toFixed(4));
+
+        // Nav polarity: dark on hero opening & footer, light on #f4f4f4 canvas
+        const footTop = footerEl.getBoundingClientRect().top;
+        const onLight = heroP > 0.34 && footTop > 76;
+        chromeTop.classList.toggle('on-light', onLight);
+        chromeTop.classList.toggle('on-dark', !onLight);
+
+        // Subtle horizontal drift on monumental ghost strip
+        if (!REDUCED_MOTION && ghostWording) {
+          const gr = ghostWording.getBoundingClientRect();
+          if (gr.top < window.innerHeight && gr.bottom > 0) {
+            const shift = ((gr.top / window.innerHeight) - 0.5) * 90;
+            ghostWording.style.transform = `translate3d(${shift.toFixed(1)}px, 0, 0)`;
+          }
+        }
+      }
+      window.addEventListener('scroll', () => {
+        if (!scrollTicking) {
+          scrollTicking = true;
+          requestAnimationFrame(updateScroll);
+        }
+      }, { passive: true });
+      window.addEventListener('resize', updateScroll, { passive: true });
+      updateScroll();
+
+      // Pillar cards progressive illumination on scroll
+      const pillarCards = document.querySelectorAll('.pillar-card');
+      if ('IntersectionObserver' in window) {
+        const io = new IntersectionObserver((entries) => {
+          entries.forEach((e) => {
+            if (e.isIntersecting) e.target.classList.add('in-view');
+          });
+        }, { threshold: 0.32 });
+        pillarCards.forEach((c) => io.observe(c));
+      } else {
+        pillarCards.forEach((c) => c.classList.add('in-view'));
+      }
+
+      /* =======================================================================
+         2. AUTHENTIC PADRAW LAUNCH WHEEL (Exact Swift LaunchWheelShapes Port)
+      ======================================================================= */
+      const CX = 124, CY = 124;
+      const SECTORS = [
+        { mode: 'blank', start: 210, end: 330, mid: 270, key: 'mode.blank', icon: 'blank' },
+        { mode: 'region', start: -30, end: 90, mid: 30, key: 'mode.region', icon: 'region' },
+        { mode: 'clipboard', start: 90, end: 210, mid: 150, key: 'mode.clip', icon: 'clipboard' }
+      ];
+
+      function deg2rad(d) { return d * Math.PI / 180; }
+      function polar(cx, cy, r, deg) {
+        const a = deg2rad(deg);
+        return [cx + Math.cos(a) * r, cy + Math.sin(a) * r];
+      }
+
+      // Exact port of RoundedAnnularPetal from LaunchWheelShapes.swift
+      function roundedAnnularPetalPath(cx, cy, rIn, rOut, startDeg, endDeg, cIn, cOut) {
+        const s = deg2rad(startDeg);
+        const e = deg2rad(endDeg);
+        const dIn = Math.asin(Math.min(0.45, cIn / (rIn + cIn)));
+        const dOut = Math.asin(Math.min(0.45, cOut / (rOut - cOut)));
+
+        const pt = (r, a) => [cx + Math.cos(a) * r, cy + Math.sin(a) * r];
+        const f = (n) => n.toFixed(2);
+
+        const p0 = pt(rIn, s + dIn);
+        const p1 = pt(rIn + cIn, s);
+        const p2 = pt(rOut - cOut, s);
+        const p3 = pt(rOut, s + dOut);
+        const p4 = pt(rOut, e - dOut);
+        const p5 = pt(rOut - cOut, e);
+        const p6 = pt(rIn + cIn, e);
+        const p7 = pt(rIn, e - dIn);
+
+        const largeArc = (e - s - 2 * dOut) > Math.PI ? 1 : 0;
+        const largeIn = (e - s - 2 * dIn) > Math.PI ? 1 : 0;
+
+        return [
+          `M ${f(p0[0])} ${f(p0[1])}`,
+          `Q ${f(pt(rIn, s)[0])} ${f(pt(rIn, s)[1])} ${f(p1[0])} ${f(p1[1])}`,
+          `L ${f(p2[0])} ${f(p2[1])}`,
+          `Q ${f(pt(rOut, s)[0])} ${f(pt(rOut, s)[1])} ${f(p3[0])} ${f(p3[1])}`,
+          `A ${f(rOut)} ${f(rOut)} 0 ${largeArc} 1 ${f(p4[0])} ${f(p4[1])}`,
+          `Q ${f(pt(rOut, e)[0])} ${f(pt(rOut, e)[1])} ${f(p5[0])} ${f(p5[1])}`,
+          `L ${f(p6[0])} ${f(p6[1])}`,
+          `Q ${f(pt(rIn, e)[0])} ${f(pt(rIn, e)[1])} ${f(p7[0])} ${f(p7[1])}`,
+          `A ${f(rIn)} ${f(rIn)} 0 ${largeIn} 0 ${f(p0[0])} ${f(p0[1])}`,
+          'Z'
+        ].join(' ');
+      }
+
+      function sectorIconMarkup(kind, x, y) {
+        const tx = x.toFixed(1), ty = (y - 6).toFixed(1);
+        if (kind === 'blank') {
+          return `<g class="fp-lbl-icon" transform="translate(${tx},${ty})" fill="none" stroke="#ffffff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M-5.5-5.5h6M-5.5-5.5v11h11v-6"/>
+            <path d="M-1.5 1.5l6.8-6.8a1.2 1.2 0 0 1 1.7 1.7L.2 3.2l-2.3.6.6-2.3z"/>
+          </g>`;
+        }
+        if (kind === 'region') {
+          return `<g class="fp-lbl-icon" transform="translate(${tx},${ty})" fill="none" stroke="#ffffff" stroke-width="1.5" stroke-linecap="round">
+            <path d="M-6.5-2.8V-5a1.5 1.5 0 0 1 1.5-1.5h2.2M2.8-6.5H5A1.5 1.5 0 0 1 6.5-5v2.2M6.5 2.8V5A1.5 1.5 0 0 1 5 6.5H2.8M-2.8 6.5H-5A1.5 1.5 0 0 1-6.5 5V2.8"/>
+            <circle cx="0" cy="0" r="1.4" fill="#ffffff" stroke="none"/>
+          </g>`;
+        }
+        return `<g class="fp-lbl-icon" transform="translate(${tx},${ty})" fill="none" stroke="#ffffff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="-5.5" y="-5" width="11" height="12" rx="1.8"/>
+          <path d="M-2.5-5v-1.2a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1V-5"/>
+          <path d="M-2.5 0.5h5M-2.5 3.3h3.4"/>
+        </g>`;
+      }
+
+      const fpLayer = document.getElementById('fp-layer');
+      const lgSectors = document.getElementById('lg-sectors');
+      const lgDividers = document.getElementById('lg-dividers');
+      const lgWedgePath = document.getElementById('lg-wedge-path');
+      const lgArcPath = document.getElementById('lg-arc-path');
+      const lgRot = document.getElementById('lg-rot');
+      const wheelSvg = document.getElementById('wheel-svg');
+      const wheelStage = document.getElementById('wheel-stage');
+      const wheelPipFp = document.getElementById('wheel-pip-fp');
+      const wheelPipLg = document.getElementById('wheel-pip-lg');
+
+      function buildLaunchWheel() {
+        const GAP = 4.2;
+        fpLayer.innerHTML = SECTORS.map((s) => {
+          const d = roundedAnnularPetalPath(CX, CY, 28, 93, s.start + GAP, s.end - GAP, 8, 14);
+          const [lx, ly] = polar(CX, CY, 60.5, s.mid);
+          return `<g class="fp-petal${s.mode === currentMode ? ' active' : ''}" data-mode="${s.mode}" tabindex="0" role="button" aria-label="${t(s.key)}">
+            <path class="fp-fill" d="${d}" filter="url(#petalShadow)"/>
+            <path fill="none" stroke="rgba(0,0,0,0.52)" stroke-width="1.5" d="${d}"/>
+            <path class="fp-border" fill="none" stroke-width="1.0" d="${d}"/>
+            ${sectorIconMarkup(s.icon, lx, ly)}
+            <text class="fp-lbl-text" x="${lx.toFixed(1)}" y="${(ly + 11.5).toFixed(1)}" fill="#ffffff" font-size="10.2" font-weight="500" text-anchor="middle" data-wheel-lbl="${s.key}">${t(s.key)}</text>
+          </g>`;
+        }).join('');
+
+        // Liquid Deep Glass rotating highlight wedge (-60° to +60° around 0°, rotated by sector mid)
+        const [wsx, wsy] = polar(CX, CY, 97, -60);
+        const [wex, wey] = polar(CX, CY, 97, 60);
+        const [wisx, wisy] = polar(CX, CY, 22, -60);
+        const [wiex, wiey] = polar(CX, CY, 22, 60);
+        lgWedgePath.setAttribute('d', `M ${wisx.toFixed(2)} ${wisy.toFixed(2)} L ${wsx.toFixed(2)} ${wsy.toFixed(2)} A 97 97 0 0 1 ${wex.toFixed(2)} ${wey.toFixed(2)} L ${wiex.toFixed(2)} ${wiey.toFixed(2)} A 22 22 0 0 0 ${wisx.toFixed(2)} ${wisy.toFixed(2)} Z`);
+
+        const [asx, asy] = polar(CX, CY, 94.5, -56);
+        const [aex, aey] = polar(CX, CY, 94.5, 56);
+        lgArcPath.setAttribute('d', `M ${asx.toFixed(2)} ${asy.toFixed(2)} A 94.5 94.5 0 0 1 ${aex.toFixed(2)} ${aey.toFixed(2)}`);
+
+        lgDividers.innerHTML = [210, 330, 90].map((ang) => {
+          const [x1, y1] = polar(CX, CY, 26, ang);
+          const [x2, y2] = polar(CX, CY, 92, ang);
+          return `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}"/>`;
+        }).join('');
+
+        lgSectors.innerHTML = SECTORS.map((s) => {
+          const [sx, sy] = polar(CX, CY, 98, s.start);
+          const [ex, ey] = polar(CX, CY, 98, s.end);
+          const [isx, isy] = polar(CX, CY, 22, s.start);
+          const [iex, iey] = polar(CX, CY, 22, s.end);
+          const [lx, ly] = polar(CX, CY, 60.5, s.mid);
+          const hitD = `M ${isx.toFixed(1)} ${isy.toFixed(1)} L ${sx.toFixed(1)} ${sy.toFixed(1)} A 98 98 0 0 1 ${ex.toFixed(1)} ${ey.toFixed(1)} L ${iex.toFixed(1)} ${iey.toFixed(1)} A 22 22 0 0 0 ${isx.toFixed(1)} ${isy.toFixed(1)} Z`;
+          return `<g>
+            <path class="lg-hit" data-mode="${s.mode}" d="${hitD}" tabindex="0" role="button" aria-label="${t(s.key)}"/>
+            <g class="lg-lbl${s.mode === currentMode ? ' active' : ''}" data-lg-lbl="${s.mode}">
+              ${sectorIconMarkup(s.icon, lx, ly)}
+              <text x="${lx.toFixed(1)}" y="${(ly + 11.5).toFixed(1)}" fill="#ffffff" font-size="10.2" font-weight="500" text-anchor="middle" data-wheel-lbl="${s.key}">${t(s.key)}</text>
+            </g>
+          </g>`;
+        }).join('');
+      }
+
+      let lgAngleDeg = 270;
+      function shortestDelta(from, to) {
+        let d = ((to - from + 540) % 360) - 180;
+        return d;
+      }
+
+      function updatePip(angleRad, visible) {
+        if (!visible) {
+          wheelPipFp.style.opacity = '0';
+          wheelPipLg.style.opacity = '0';
+          return;
+        }
+        const isGlass = currentWheelStyle === 'glass';
+        const rFp = 24.8, rLg = 26.0;
+        const xFp = CX + Math.cos(angleRad) * rFp;
+        const yFp = CY + Math.sin(angleRad) * rFp;
+        const degFp = angleRad * 180 / Math.PI + 90;
+        wheelPipFp.setAttribute('transform', `translate(${xFp.toFixed(2)},${yFp.toFixed(2)}) rotate(${degFp.toFixed(1)})`);
+        wheelPipFp.style.opacity = isGlass ? '0' : '1';
+
+        const xLg = CX + Math.cos(angleRad) * rLg;
+        const yLg = CY + Math.sin(angleRad) * rLg;
+        wheelPipLg.setAttribute('transform', `translate(${xLg.toFixed(2)},${yLg.toFixed(2)})`);
+        wheelPipLg.style.opacity = isGlass ? '1' : '0';
+      }
+
+      function applyWheelVisualState(hoveredMode) {
+        const active = hoveredMode || currentMode;
+        const spec = SECTORS.find((s) => s.mode === active) || SECTORS[0];
+
+        // Floating petals radial outward shift (exact 4px along unit vector)
+        fpLayer.querySelectorAll('.fp-petal').forEach((el) => {
+          const m = el.dataset.mode;
+          const s = SECTORS.find((x) => x.mode === m);
+          const lit = m === active;
+          el.classList.toggle('active', lit);
+          if (lit && !REDUCED_MOTION) {
+            const rad = deg2rad(s.mid);
+            el.style.transform = `translate(${(Math.cos(rad) * 4.2).toFixed(2)}px, ${(Math.sin(rad) * 4.2).toFixed(2)}px)`;
+          } else {
+            el.style.transform = 'translate(0px, 0px)';
+          }
+        });
+
+        // Liquid Deep Glass shortest-angle rotation
+        lgAngleDeg += shortestDelta(lgAngleDeg, spec.mid);
+        lgRot.style.transform = `rotate(${lgAngleDeg}deg)`;
+        lgSectors.querySelectorAll('.lg-lbl').forEach((el) => {
+          el.classList.toggle('active', el.dataset.lgLbl === active);
+        });
+
+        // Orbit diagram coordinate labels
+        ['blank', 'region', 'clipboard'].forEach((m) => {
+          const node = document.getElementById(`onode-${m}`);
+          if (node) node.classList.toggle('active', m === active);
+        });
+      }
+
+      function setMode(mode) {
+        currentMode = mode;
+        applyWheelVisualState(null);
+        const spec = SECTORS.find((s) => s.mode === mode) || SECTORS[0];
+        updatePip(deg2rad(spec.mid), true);
+
+        // Sync top-left tabs & scenes
+        document.querySelectorAll('.eclipse-tabs [data-mode]').forEach((btn) => {
+          const on = btn.dataset.mode === mode;
+          btn.classList.toggle('active', on);
+          btn.setAttribute('aria-selected', on ? 'true' : 'false');
+        });
+        ['blank', 'region', 'clipboard'].forEach((m) => {
+          const el = document.getElementById(`scene-${m}`);
+          if (el) el.hidden = m !== mode;
+        });
+
+        // Sync right atmospheric panel copy & wheel readout
+        const mc = MODE_COPY[mode][lang];
+        document.getElementById('mode-copy-h').textContent = mc.h;
+        document.getElementById('mode-copy-p').textContent = mc.p;
+        document.getElementById('mode-hint-mono').textContent = mc.tag;
+        document.getElementById('wheel-active-readout').textContent = mc.readout;
+
+        if (mode === 'region') {
+          triggerRegionReplay();
+        }
+      }
+
+      buildLaunchWheel();
+
+      // Pointer tracking on Launch Wheel
+      wheelStage.addEventListener('pointermove', (ev) => {
+        const rect = wheelSvg.getBoundingClientRect();
+        const px = ((ev.clientX - rect.left) / rect.width) * 248 - CX;
+        const py = ((ev.clientY - rect.top) / rect.height) * 248 - CY;
+        const dist = Math.hypot(px, py);
+        if (dist <= 22) {
+          updatePip(0, false);
+          return;
+        }
+        const rad = Math.atan2(py, px);
+        updatePip(rad, true);
+        let deg = (rad * 180 / Math.PI + 360) % 360;
+        let hit = 'blank';
+        if (deg >= 210 && deg < 330) hit = 'blank';
+        else if (deg >= 90 && deg < 210) hit = 'clipboard';
+        else hit = 'region';
+        applyWheelVisualState(hit);
+      });
+      wheelStage.addEventListener('pointerleave', () => {
+        applyWheelVisualState(null);
+        const spec = SECTORS.find((s) => s.mode === currentMode);
+        updatePip(deg2rad(spec.mid), true);
+      });
+      wheelSvg.addEventListener('click', (ev) => {
+        const target = ev.target.closest('[data-mode]');
+        if (target) setMode(target.dataset.mode);
+      });
+      wheelSvg.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter' || ev.key === ' ') {
+          const target = ev.target.closest('[data-mode]');
+          if (target) {
+            ev.preventDefault();
+            setMode(target.dataset.mode);
+          }
+        }
+      });
+
+      // Style switcher (Floating Petals vs Liquid Deep Glass)
+      const wheelSwitch = document.getElementById('wheel-style-switch');
+      wheelSwitch.addEventListener('click', (ev) => {
+        const btn = ev.target.closest('[data-wstyle]');
+        if (!btn) return;
+        currentWheelStyle = btn.dataset.wstyle;
+        const isGlass = currentWheelStyle === 'glass';
+        wheelSvg.classList.toggle('style-glass', isGlass);
+        wheelSwitch.classList.toggle('is-glass', isGlass);
+        wheelSwitch.querySelectorAll('.wheel-style-btn').forEach((b) => {
+          b.classList.toggle('active', b === btn);
+        });
+        const spec = SECTORS.find((s) => s.mode === currentMode);
+        updatePip(deg2rad(spec.mid), true);
+      });
+
+      // Sync Eclipse tabs in Band 4
+      document.querySelectorAll('.eclipse-tabs [data-mode]').forEach((btn) => {
+        btn.addEventListener('click', () => setMode(btn.dataset.mode));
+      });
+
+      /* =======================================================================
+         3. SANDBOX MODE 1 · BLANK SHEET (Real Drawing + Real Bounding-Box Auto-Crop)
+      ======================================================================= */
+      const blankWin = document.getElementById('blank-win');
+      const blankFrame = document.getElementById('blank-sheet-frame');
+      const blankCanvas = document.getElementById('blank-canvas');
+      const bctx = blankCanvas.getContext('2d');
+      const blankStatus = document.getElementById('blank-status');
+      const blankStatusTxt = document.getElementById('blank-status-txt');
+      const blankTopLive = document.getElementById('blank-top-live');
+      const blankTopDone = document.getElementById('blank-top-done');
+      const blankFoot = document.getElementById('blank-foot');
+      const blankCropToggle = document.getElementById('blank-crop-toggle');
+      const blankCropDim = document.getElementById('blank-crop-dim');
+      const blankSaveBtn = document.getElementById('blank-save-btn');
+      const blankCopyBtn = document.getElementById('blank-copy-btn');
+
+      const TONES = {
+        black: { bg: '#06070a', ink: '#f4f5f7', accent: '#8fedff', guide: 'rgba(255,255,255,0.24)' },
+        white: { bg: '#ffffff', ink: '#101216', accent: '#2563eb', guide: 'rgba(16,18,22,0.22)' },
+        warm: { bg: '#f2f0ea', ink: '#18191d', accent: '#2563eb', guide: 'rgba(24,25,29,0.22)' }
+      };
+      let sheetTone = 'black';
+      let blankState = 'live'; // 'live' | 'done'
+      let blankCropped = true;
+      let userStrokes = [];
+      let drawingStroke = null;
+      let cropToastTimer = null;
+
+      function renderBlankCanvas() {
+        const pal = TONES[sheetTone];
+        const W = blankCanvas.width, H = blankCanvas.height;
+        blankFrame.style.background = pal.bg;
+        blankFrame.querySelector('.blank-guide-ring').style.borderColor = pal.guide;
+        bctx.clearRect(0, 0, W, H);
+        bctx.fillStyle = pal.bg;
+        bctx.fillRect(0, 0, W, H);
+
+        // Pre-drawn authentic Apple Pencil architecture diagram
+        bctx.save();
+        bctx.lineCap = 'round';
+        bctx.lineJoin = 'round';
+
+        const rrect = (x, y, w, h, r, stroke) => {
+          bctx.beginPath();
+          bctx.roundRect(x, y, w, h, r);
+          bctx.strokeStyle = stroke;
+          bctx.lineWidth = 2.6;
+          bctx.stroke();
+        };
+
+        rrect(152, 118, 102, 64, 12, pal.ink);
+        rrect(300, 112, 118, 74, 14, pal.accent);
+        rrect(462, 92, 92, 42, 10, pal.ink);
+        rrect(462, 162, 92, 42, 10, pal.ink);
+
+        // Hand-drawn arrows
+        bctx.strokeStyle = pal.accent;
+        bctx.lineWidth = 2.6;
+        bctx.beginPath();
+        bctx.moveTo(256, 150); bctx.quadraticCurveTo(278, 146, 297, 149);
+        bctx.moveTo(289, 142); bctx.lineTo(298, 149); bctx.lineTo(289, 156);
+        bctx.stroke();
+
+        bctx.strokeStyle = pal.ink;
+        bctx.lineWidth = 2.2;
+        bctx.beginPath();
+        bctx.moveTo(420, 138); bctx.quadraticCurveTo(440, 120, 459, 114);
+        bctx.moveTo(420, 160); bctx.quadraticCurveTo(440, 178, 459, 182);
+        bctx.stroke();
+
+        bctx.fillStyle = pal.ink;
+        bctx.font = '600 16px "JetBrains Mono", ui-monospace, monospace';
+        bctx.textAlign = 'center';
+        bctx.textBaseline = 'middle';
+        bctx.fillText('iPad', 203, 150);
+        bctx.fillText('Stage', 359, 149);
+        bctx.fillText('Copy', 508, 113);
+        bctx.fillText('PNG', 508, 183);
+
+        // User's live freehand strokes
+        bctx.strokeStyle = pal.accent;
+        bctx.lineWidth = 3.2;
+        for (const stroke of userStrokes) {
+          if (stroke.length < 2) continue;
+          bctx.beginPath();
+          bctx.moveTo(stroke[0][0], stroke[0][1]);
+          for (let i = 1; i < stroke.length; i++) bctx.lineTo(stroke[i][0], stroke[i][1]);
+          bctx.stroke();
+        }
+        bctx.restore();
+      }
+
+      function computeCropInsets() {
+        const W = blankCanvas.width, H = blankCanvas.height;
+        let minX = 148, minY = 88, maxX = 558, maxY = 208;
+        for (const stroke of userStrokes) {
+          for (const [x, y] of stroke) {
+            if (x < minX) minX = x;
+            if (y < minY) minY = y;
+            if (x > maxX) maxX = x;
+            if (y > maxY) maxY = y;
+          }
+        }
+        const pad = 22;
+        minX = Math.max(8, minX - pad);
+        minY = Math.max(8, minY - pad);
+        maxX = Math.min(W - 8, maxX + pad);
+        maxY = Math.min(H - 8, maxY + pad);
+        return {
+          top: (minY / H) * 100,
+          right: ((W - maxX) / W) * 100,
+          bottom: ((H - maxY) / H) * 100,
+          left: (minX / W) * 100,
+          pxW: Math.round(maxX - minX),
+          pxH: Math.round(maxY - minY)
+        };
+      }
+
+      function applyBlankCropVisual() {
+        if (blankState === 'done' && blankCropped) {
+          const c = computeCropInsets();
+          blankWin.classList.add('is-cropped');
+          blankFrame.style.clipPath = `inset(${c.top.toFixed(1)}% ${c.right.toFixed(1)}% ${c.bottom.toFixed(1)}% ${c.left.toFixed(1)}% round 10px)`;
+          blankCropDim.textContent = `${c.pxW} × ${c.pxH} PNG`;
+          blankCropToggle.textContent = t('stage.cropped');
+        } else {
+          blankWin.classList.remove('is-cropped');
+          blankFrame.style.clipPath = 'inset(0% 0% 0% 0% round 7px)';
+          blankCropToggle.textContent = t('stage.fullsheet');
+        }
+      }
+
+      function setBlankState(next) {
+        blankState = next;
+        const done = next === 'done';
+        blankWin.classList.toggle('is-done', done);
+        blankTopLive.hidden = done;
+        blankTopDone.hidden = !done;
+        blankFoot.hidden = !done;
+        blankStatus.classList.toggle('is-done', done);
+        blankStatus.querySelector('.live-dot').hidden = done;
+        blankStatusTxt.textContent = done ? t('stage.done') : t('stage.syncing');
+        blankSaveBtn.classList.remove('confirmed');
+        blankSaveBtn.textContent = t('stage.save');
+        blankCopyBtn.classList.remove('confirmed');
+        blankCopyBtn.textContent = t('stage.copy');
+        if (done) blankCropped = true;
+        applyBlankCropVisual();
+      }
+
+      // Freehand drawing on Blank Canvas
+      function canvasPoint(ev) {
+        const r = blankCanvas.getBoundingClientRect();
+        return [
+          ((ev.clientX - r.left) / r.width) * blankCanvas.width,
+          ((ev.clientY - r.top) / r.height) * blankCanvas.height
+        ];
+      }
+      blankCanvas.addEventListener('pointerdown', (ev) => {
+        if (blankState === 'done') setBlankState('live');
+        blankCanvas.setPointerCapture(ev.pointerId);
+        drawingStroke = [canvasPoint(ev)];
+        userStrokes.push(drawingStroke);
+        renderBlankCanvas();
+      });
+      blankCanvas.addEventListener('pointermove', (ev) => {
+        if (!drawingStroke) return;
+        drawingStroke.push(canvasPoint(ev));
+        renderBlankCanvas();
+      });
+      const endStroke = () => { drawingStroke = null; };
+      blankCanvas.addEventListener('pointerup', endStroke);
+      blankCanvas.addEventListener('pointercancel', endStroke);
+
+      document.getElementById('blank-finish-btn').addEventListener('click', () => setBlankState('done'));
+      document.getElementById('blank-clear-btn').addEventListener('click', () => {
+        userStrokes = [];
+        renderBlankCanvas();
+      });
+      document.getElementById('blank-resume-btn').addEventListener('click', () => setBlankState('live'));
+      document.getElementById('blank-discard-btn').addEventListener('click', () => {
+        userStrokes = [];
+        renderBlankCanvas();
+        setBlankState('live');
+      });
+      blankCropToggle.addEventListener('click', () => {
+        blankCropped = !blankCropped;
+        applyBlankCropVisual();
+        clearTimeout(cropToastTimer);
+        blankStatusTxt.textContent = blankCropped ? t('stage.cropToastOn') : t('stage.cropToastOff');
+        cropToastTimer = setTimeout(() => {
+          if (blankState === 'done') blankStatusTxt.textContent = t('stage.done');
+        }, 1800);
+      });
+      blankSaveBtn.addEventListener('click', () => {
+        blankSaveBtn.classList.add('confirmed');
+        blankSaveBtn.textContent = t('stage.saved');
+      });
+      blankCopyBtn.addEventListener('click', () => {
+        blankCopyBtn.classList.add('confirmed');
+        blankCopyBtn.textContent = t('stage.copied');
+        setTimeout(() => {
+          blankCopyBtn.classList.remove('confirmed');
+          blankCopyBtn.textContent = t('stage.copy');
+        }, 1400);
+      });
+
+      document.querySelectorAll('[data-tone]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          sheetTone = btn.dataset.tone;
+          document.querySelectorAll('[data-tone]').forEach((b) => b.classList.toggle('active', b === btn));
+          renderBlankCanvas();
+        });
+      });
+      renderBlankCanvas();
+
+      /* =======================================================================
+         4. SANDBOX MODE 2 · REGION CAPTURE (Drag Marquee -> Floating Stage)
+      ======================================================================= */
+      const regionDesk = document.getElementById('region-desk');
+      const regionMarquee = document.getElementById('region-marquee');
+      const regionDimTag = document.getElementById('region-dim-tag');
+      const regionStage = document.getElementById('region-stage');
+      let regDrag = null;
+
+      function triggerRegionReplay() {
+        regionStage.classList.remove('open', 'drawn');
+        regionMarquee.style.left = '36%';
+        regionMarquee.style.top = '18%';
+        regionMarquee.style.width = '55%';
+        regionMarquee.style.height = '56%';
+        regionDimTag.textContent = '542 × 318';
+        regionMarquee.classList.add('visible');
+        setTimeout(() => {
+          regionStage.classList.add('open');
+          setTimeout(() => regionStage.classList.add('drawn'), 140);
+        }, 220);
+      }
+
+      regionDesk.addEventListener('pointerdown', (ev) => {
+        if (ev.target.closest('.region-floating-stage')) return;
+        const r = regionDesk.getBoundingClientRect();
+        const x = Math.max(0, Math.min(r.width, ev.clientX - r.left));
+        const y = Math.max(28, Math.min(r.height, ev.clientY - r.top));
+        regDrag = { x0: x, y0: y, r };
+        regionDesk.setPointerCapture(ev.pointerId);
+        regionStage.classList.remove('open', 'drawn');
+        regionMarquee.classList.add('visible');
+      });
+      regionDesk.addEventListener('pointermove', (ev) => {
+        if (!regDrag) return;
+        const { x0, y0, r } = regDrag;
+        const x1 = Math.max(0, Math.min(r.width, ev.clientX - r.left));
+        const y1 = Math.max(28, Math.min(r.height, ev.clientY - r.top));
+        const lx = Math.min(x0, x1), ty = Math.min(y0, y1);
+        const w = Math.max(24, Math.abs(x1 - x0)), h = Math.max(24, Math.abs(y1 - y0));
+        regionMarquee.style.left = lx + 'px';
+        regionMarquee.style.top = ty + 'px';
+        regionMarquee.style.width = w + 'px';
+        regionMarquee.style.height = h + 'px';
+        regionDimTag.textContent = `${Math.round(w * 1.4)} × ${Math.round(h * 1.4)}`;
+      });
+      const finishRegionDrag = () => {
+        if (!regDrag) return;
+        regDrag = null;
+        regionStage.classList.add('open');
+        setTimeout(() => regionStage.classList.add('drawn'), 120);
+      };
+      regionDesk.addEventListener('pointerup', finishRegionDrag);
+      regionDesk.addEventListener('pointercancel', finishRegionDrag);
+      document.getElementById('region-replay-btn').addEventListener('click', triggerRegionReplay);
+
+      /* =======================================================================
+         5. SANDBOX MODE 3 · CLIPBOARD IMAGE + VISUAL CLIPBOARD DOCK
+      ======================================================================= */
+      const clipWin = document.getElementById('clip-win');
+      const clipStatus = document.getElementById('clip-status');
+      const clipStatusTxt = document.getElementById('clip-status-txt');
+      const clipLiveDot = document.getElementById('clip-live-dot');
+      const clipDock = document.getElementById('clip-dock');
+      const clipDockName = document.getElementById('clip-dock-name');
+      const clipBadge = document.getElementById('clip-badge');
+      const clipFinishBtn = document.getElementById('clip-finish-btn');
+      const clipDiscardBtn = document.getElementById('clip-discard-btn');
+      const clipReopenBtn = document.getElementById('clip-reopen-btn');
+      let clipState = 'live'; // 'live' | 'done' | 'discarded'
+
+      function renderClipState() {
+        clipWin.classList.toggle('is-discarded', clipState === 'discarded');
+        clipDock.classList.toggle('is-annotated', clipState === 'done');
+        clipDock.classList.toggle('is-restored', clipState === 'discarded');
+        clipStatus.classList.toggle('is-done', clipState === 'done');
+        clipStatus.classList.toggle('is-restored', clipState === 'discarded');
+        clipLiveDot.hidden = clipState !== 'live';
+        clipFinishBtn.hidden = clipState === 'discarded';
+        clipDiscardBtn.hidden = clipState === 'discarded';
+        clipReopenBtn.hidden = clipState !== 'discarded';
+
+        if (clipState === 'live') {
+          clipStatusTxt.textContent = t('stage.syncing');
+          clipDockName.textContent = 'auth-flow.png';
+          clipBadge.textContent = t('clip.stateOrig');
+        } else if (clipState === 'done') {
+          clipStatusTxt.textContent = t('stage.done');
+          clipDockName.textContent = 'auth-flow-annotated.png';
+          clipBadge.textContent = t('clip.stateDone');
+        } else {
+          clipStatusTxt.textContent = t('stage.restored');
+          clipDockName.textContent = 'auth-flow.png';
+          clipBadge.textContent = t('clip.stateRestored');
+        }
+      }
+      clipFinishBtn.addEventListener('click', () => { clipState = 'done'; renderClipState(); });
+      clipDiscardBtn.addEventListener('click', () => { clipState = 'discarded'; renderClipState(); });
+      clipReopenBtn.addEventListener('click', () => { clipState = 'live'; renderClipState(); });
+
+      /* =======================================================================
+         6. HERO & FEATURE FILMS PLAYBACK CONTROLS
+      ======================================================================= */
+      const heroVideo = document.getElementById('hero-video');
+      const heroPlayBtn = document.getElementById('hero-play-btn');
+      heroPlayBtn.addEventListener('click', () => {
+        if (heroVideo.paused) {
+          heroVideo.play().catch(() => {});
+          heroPlayBtn.textContent = t('video.pause');
+        } else {
+          heroVideo.pause();
+          heroPlayBtn.textContent = t('video.play');
+        }
+      });
+
+      const CLIPS = {
+        act1: {
+          av1: './assets/padraw-act1-architecture-av1.mp4',
+          h264: './assets/padraw-act1-architecture-h264.mp4',
+          poster: './assets/padraw-act1-poster.webp',
+          tKey: 'film.t1'
+        },
+        act2: {
+          av1: './assets/padraw-act2-chart-markup-av1.mp4',
+          h264: './assets/padraw-act2-chart-markup-h264.mp4',
+          poster: './assets/padraw-act2-poster.webp',
+          tKey: 'film.t2'
+        }
+      };
+      const filmVideo = document.getElementById('film-video');
+      const filmStill = document.getElementById('film-still');
+      const filmPlayBtn = document.getElementById('film-play-btn');
+
+      function switchClip(clipId) {
+        currentClip = clipId;
+        const c = CLIPS[clipId];
+        document.querySelectorAll('[data-clip]').forEach((b) => b.classList.toggle('active', b.dataset.clip === clipId));
+        document.getElementById('film-title').textContent = t(c.tKey);
+        filmStill.src = c.poster;
+        filmVideo.poster = c.poster;
+        filmVideo.innerHTML = `<source src="${c.av1}" type='video/mp4; codecs="av01.0.08M.08"'><source src="${c.h264}" type="video/mp4">`;
+        filmVideo.load();
+        if (!REDUCED_MOTION) {
+          filmVideo.play().catch(() => {});
+          filmPlayBtn.textContent = t('video.pause');
+        }
+      }
+      document.querySelectorAll('[data-clip]').forEach((btn) => {
+        btn.addEventListener('click', () => switchClip(btn.dataset.clip));
+      });
+      filmPlayBtn.addEventListener('click', () => {
+        if (filmVideo.paused) {
+          filmVideo.play().catch(() => {});
+          filmPlayBtn.textContent = t('video.pause');
+        } else {
+          filmVideo.pause();
+          filmPlayBtn.textContent = t('video.play');
+        }
+      });
+
+      /* =======================================================================
+         7. GITHUB LATEST RELEASE AUTO-RESOLVER (.dmg download link)
+      ======================================================================= */
+      let resolvedRelease = null;
+      function updateDownloadUI() {
+        if (!resolvedRelease) return;
+        const { tag, dmgUrl, sizeMB } = resolvedRelease;
+        document.querySelectorAll('.js-download-link').forEach((a) => { a.href = dmgUrl; });
+        document.querySelectorAll('.js-ver-short').forEach((el) => { el.textContent = `PADRAW ${tag.toUpperCase()}`; });
+        const metaEl = document.getElementById('release-meta');
+        if (metaEl) {
+          metaEl.textContent = lang === 'zh'
+            ? `最新版本 ${tag}${sizeMB ? ' · ' + sizeMB + ' MB' : ''} · macOS 15+ 通用安装包`
+            : `Latest ${tag}${sizeMB ? ' · ' + sizeMB + ' MB' : ''} · Universal macOS 15+`;
+        }
+      }
+
+      fetch(`https://api.github.com/repos/${REPO}/releases/latest`, { headers: { Accept: 'application/vnd.github+json' } })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (!data || !data.tag_name) return;
+          const assets = Array.isArray(data.assets) ? data.assets : [];
+          const dmg = assets.find((a) => /\.dmg$/i.test(a.name)) || assets.find((a) => /\.zip$/i.test(a.name));
+          resolvedRelease = {
+            tag: data.tag_name,
+            dmgUrl: dmg ? dmg.browser_download_url : (data.html_url || `https://github.com/${REPO}/releases/latest`),
+            sizeMB: dmg && dmg.size ? (dmg.size / 1048576).toFixed(1) : null
+          };
+          updateDownloadUI();
+        })
+        .catch(() => {});
+
+      /* =======================================================================
+         8. LANGUAGE SWITCHER (ZH / EN)
+      ======================================================================= */
+      function applyLang() {
+        document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
+        document.getElementById('lang-btn').textContent = lang === 'zh' ? 'EN' : '中文';
+        document.querySelectorAll('[data-i18n]').forEach((el) => {
+          const key = el.getAttribute('data-i18n');
+          if (I18N[lang][key] !== undefined) el.textContent = I18N[lang][key];
+        });
+        document.querySelectorAll('[data-wheel-lbl]').forEach((el) => {
+          el.textContent = t(el.getAttribute('data-wheel-lbl'));
+        });
+        setMode(currentMode);
+        setBlankState(blankState);
+        renderClipState();
+        const c = CLIPS[currentClip];
+        document.getElementById('film-title').textContent = t(c.tKey);
+        updateDownloadUI();
+      }
+      document.getElementById('lang-btn').addEventListener('click', () => {
+        lang = lang === 'zh' ? 'en' : 'zh';
+        applyLang();
+      });
+
+      /* =======================================================================
+         9. LUMINOUS HALFTONE ECLIPSE RING FOOTER CANVAS (Eclipse Footer Signature)
+      ======================================================================= */
+      const ecCanvas = document.getElementById('eclipse-canvas');
+      const ectx = ecCanvas.getContext('2d');
+      let ecW = 0, ecH = 0, ecDpr = 1;
+      let mouseOffX = 0, mouseOffY = 0;
+
+      function resizeEclipse() {
+        const r = footerEl.getBoundingClientRect();
+        ecDpr = Math.min(2, window.devicePixelRatio || 1);
+        ecW = Math.max(1, r.width);
+        ecH = Math.max(1, r.height);
+        ecCanvas.width = Math.round(ecW * ecDpr);
+        ecCanvas.height = Math.round(ecH * ecDpr);
+        drawEclipse(0);
+      }
+
+      function drawEclipse(time) {
+        ectx.setTransform(ecDpr, 0, 0, ecDpr, 0, 0);
+        ectx.clearRect(0, 0, ecW, ecH);
+
+        const cx = ecW * 0.5 + mouseOffX * 12;
+        const cy = ecH * 0.44 + mouseOffY * 8;
+        const baseR = Math.min(ecW, ecH) * 0.255;
+
+        // Subtle mountain horizon silhouette inside & behind the ring
+        const gradMount = ectx.createLinearGradient(0, ecH * 0.28, 0, ecH);
+        gradMount.addColorStop(0, 'rgba(26, 38, 66, 0.28)');
+        gradMount.addColorStop(0.5, 'rgba(13, 21, 40, 0.72)');
+        gradMount.addColorStop(1, 'rgba(6, 10, 20, 0.94)');
+        ectx.fillStyle = gradMount;
+        ectx.beginPath();
+        ectx.moveTo(0, ecH);
+        ectx.lineTo(0, ecH * 0.52);
+        ectx.bezierCurveTo(ecW * 0.16, ecH * 0.44, ecW * 0.28, ecH * 0.34, ecW * 0.44, ecH * 0.41);
+        ectx.bezierCurveTo(ecW * 0.56, ecH * 0.25, ecW * 0.72, ecH * 0.24, ecW * 0.86, ecH * 0.42);
+        ectx.lineTo(ecW, ecH * 0.48);
+        ectx.lineTo(ecW, ecH);
+        ectx.closePath();
+        ectx.fill();
+
+        // Halftone dot corona around the crisp white eclipse ring
+        const spacing = 9.5;
+        const outerR = baseR * 1.98;
+        const startX = Math.floor((cx - outerR) / spacing) * spacing;
+        const endX = cx + outerR;
+        const startY = Math.floor((cy - outerR) / spacing) * spacing;
+        const endY = cy + outerR;
+
+        const phase = time * 0.00055;
+        ectx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+        for (let y = startY; y <= endY; y += spacing) {
+          for (let x = startX; x <= endX; x += spacing) {
+            const dx = x - cx;
+            const dy = y - cy;
+            const d = Math.hypot(dx, dy);
+            if (d <= baseR * 0.985 || d >= outerR) continue;
+            const ang = Math.atan2(dy, dx);
+            // Organic solar flare lobes like Eclipse Space's halftone corona
+            const lobe =
+              0.24 * Math.sin(ang * 2 - 0.9 + phase) +
+              0.16 * Math.cos(ang * 3 + 1.4 - phase * 0.7) +
+              0.10 * Math.sin(ang * 5 + 0.3);
+            const bandOuter = baseR * (1.52 + lobe);
+            const norm = (d - baseR) / Math.max(24, bandOuter - baseR);
+            if (norm < 0 || norm > 1) continue;
+            const dotR = Math.pow(1 - norm, 1.45) * 4.3;
+            if (dotR < 0.45) continue;
+            ectx.beginPath();
+            ectx.arc(x, y, dotR, 0, Math.PI * 2);
+            ectx.fill();
+          }
+        }
+
+        // Crisp luminous inner edge ring
+        ectx.beginPath();
+        ectx.arc(cx, cy, baseR, 0, Math.PI * 2);
+        ectx.strokeStyle = 'rgba(255, 255, 255, 0.96)';
+        ectx.lineWidth = 2.6;
+        ectx.stroke();
+      }
+
+      footerEl.addEventListener('pointermove', (ev) => {
+        if (REDUCED_MOTION) return;
+        const r = footerEl.getBoundingClientRect();
+        mouseOffX = ((ev.clientX - r.left) / r.width) * 2 - 1;
+        mouseOffY = ((ev.clientY - r.top) / r.height) * 2 - 1;
+      });
+      window.addEventListener('resize', resizeEclipse, { passive: true });
+      resizeEclipse();
+
+      if (!REDUCED_MOTION) {
+        let footerVisible = false;
+        const fio = new IntersectionObserver((entries) => {
+          footerVisible = entries[0].isIntersecting;
+        }, { threshold: 0.01 });
+        fio.observe(footerEl);
+
+        const tick = (now) => {
+          if (footerVisible) drawEclipse(now);
+          requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      }
+
+      // Initialize default mode & pip
+      setMode('blank');
+    })();
+  </script>
+</body>
+</html>
