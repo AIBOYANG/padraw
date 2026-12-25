@@ -15,6 +15,9 @@ final class SidecarKVOBridge: NSObject {
     private var hasSeenActiveSession = false
     private var didNotifyConnected = false
     private var didDeliverTerminalEvent = false
+    private var isStopped = false
+    private var pendingConnectedTask: Task<Void, Never>?
+    private var pendingTerminalTask: Task<Void, Never>?
 
     private let onConnected: @MainActor () -> Void
     private let onCompleted: @MainActor () -> Void
@@ -42,7 +45,16 @@ final class SidecarKVOBridge: NSObject {
     }
 
     func stopObserving() {
+        isStopped = true
         didDeliverTerminalEvent = true
+        pendingConnectedTask?.cancel()
+        pendingConnectedTask = nil
+        pendingTerminalTask?.cancel()
+        pendingTerminalTask = nil
+        removeAllObservers()
+    }
+
+    private func removeAllObservers() {
         detachRequestObserver()
         if let controller = sidecarController {
             for keyPath in observedControllerKeyPaths {
@@ -222,20 +234,38 @@ final class SidecarKVOBridge: NSObject {
     }
 
     private func deliverConnectedIfNeeded() {
-        guard !didDeliverTerminalEvent, !didNotifyConnected else { return }
+        guard !isStopped, !didDeliverTerminalEvent, !didNotifyConnected else { return }
         didNotifyConnected = true
-        onConnected()
+        let callback = onConnected
+        pendingConnectedTask = Task { @MainActor [weak self] in
+            guard let self, !Task.isCancelled, !self.isStopped else { return }
+            self.pendingConnectedTask = nil
+            callback()
+        }
     }
 
     private func deliverCompletion() {
-        guard !didDeliverTerminalEvent else { return }
-        didDeliverTerminalEvent = true
-        onCompleted()
+        let callback = onCompleted
+        scheduleTerminalDelivery {
+            callback()
+        }
     }
 
     private func deliverDisconnect(_ reason: String) {
-        guard !didDeliverTerminalEvent else { return }
+        let callback = onDisconnected
+        scheduleTerminalDelivery {
+            callback(reason)
+        }
+    }
+
+    private func scheduleTerminalDelivery(_ action: @escaping @MainActor () -> Void) {
+        guard !isStopped, !didDeliverTerminalEvent else { return }
         didDeliverTerminalEvent = true
-        onDisconnected(reason)
+        removeAllObservers()
+        pendingTerminalTask = Task { @MainActor [weak self] in
+            guard let self, !Task.isCancelled, !self.isStopped else { return }
+            self.pendingTerminalTask = nil
+            action()
+        }
     }
 }

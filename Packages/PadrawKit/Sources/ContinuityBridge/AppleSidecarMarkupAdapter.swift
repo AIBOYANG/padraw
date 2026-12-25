@@ -18,6 +18,11 @@ public final class AppleSidecarMarkupAdapter: MarkupDriver {
 
     init(probe: RuntimeSymbolProbe) { self.probe = probe }
 
+    isolated deinit {
+        kvoBridge?.stopObserving()
+        kvoBridge = nil
+    }
+
     public func availableDevices() -> [TargetDevice] {
         if let sidecarController {
             return mappedDevices(from: sidecarController).map(\.0)

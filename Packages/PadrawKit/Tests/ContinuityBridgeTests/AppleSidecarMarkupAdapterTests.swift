@@ -129,7 +129,7 @@ struct AppleSidecarMarkupAdapterTests {
     }
 
     @Test("SidecarKVOBridge fires onConnected once and remote completion once when request finishes cleanly")
-    func kvoBridgeFiresConnectedAndCompletionOnceOnFinishedRequest() {
+    func kvoBridgeFiresConnectedAndCompletionOnceOnFinishedRequest() async {
         final class FakeRequest: NSObject {
             @objc dynamic var finished: Bool = false
             @objc(isFinished) var isFinished: Bool { finished }
@@ -161,6 +161,7 @@ struct AppleSidecarMarkupAdapterTests {
         req.finished = true
         controller.connectedDevice = nil // subsequent teardown must NOT double-fire
         controller.request = nil
+        await Task.yield()
 
         #expect(connectedCount == 1)
         #expect(completions == 1)
@@ -170,7 +171,7 @@ struct AppleSidecarMarkupAdapterTests {
     }
 
     @Test("SidecarKVOBridge treats cancel after active connection as completion (iPad Done) and pre-connect cancel as disconnect")
-    func kvoBridgeDistinguishesActiveDoneFromPreConnectCancellation() {
+    func kvoBridgeDistinguishesActiveDoneFromPreConnectCancellation() async {
         final class FakeRequest: NSObject {
             @objc dynamic var finished: Bool = false
             @objc(isFinished) var isFinished: Bool { finished }
@@ -199,6 +200,7 @@ struct AppleSidecarMarkupAdapterTests {
         activeReq.error = NSError(domain: NSCocoaErrorDomain, code: NSUserCancelledError)
         activeReq.cancelled = true
         activeReq.finished = true
+        await Task.yield()
 
         #expect(completions == 1)
         #expect(disconnects.isEmpty)
@@ -218,6 +220,7 @@ struct AppleSidecarMarkupAdapterTests {
         preConnectController.request = pendingReq
         pendingReq.cancelled = true
         pendingReq.finished = true
+        await Task.yield()
 
         #expect(preConnectCompletions == 0)
         #expect(preConnectDisconnects == [SidecarKVOBridge.cancelledSessionMessage])
@@ -225,7 +228,7 @@ struct AppleSidecarMarkupAdapterTests {
     }
 
     @Test("SidecarKVOBridge suppresses events after stopObserving during endSession")
-    func kvoBridgeSuppressesEventsAfterStopObserving() {
+    func kvoBridgeSuppressesEventsAfterStopObserving() async {
         final class FakeRequest: NSObject {
             @objc dynamic var finished: Bool = false
             @objc(isFinished) var isFinished: Bool { finished }
@@ -254,13 +257,151 @@ struct AppleSidecarMarkupAdapterTests {
         bridge.stopObserving()
         req.finished = true
         controller.connectedDevice = nil
+        await Task.yield()
 
         #expect(completions == 0)
         #expect(disconnects.isEmpty)
     }
 
+    @Test("SidecarKVOBridge cancels queued async delivery when stopObserving runs before the next turn")
+    func kvoBridgeCancelsQueuedDeliveryOnStopObserving() async {
+        final class FakeRequest: NSObject {
+            @objc dynamic var finished: Bool = false
+            @objc(isFinished) var isFinished: Bool { finished }
+            @objc dynamic var cancelled: Bool = false
+            @objc(isCancelled) var isCancelled: Bool { cancelled }
+            @objc dynamic var error: NSError?
+        }
+        final class FakeSidecarController: NSObject {
+            @objc dynamic var request: FakeRequest?
+            @objc dynamic var connectedDevice: NSObject?
+        }
+
+        let controller = FakeSidecarController()
+        var connectedCount = 0
+        var completions = 0
+        var disconnects: [String] = []
+        let bridge = SidecarKVOBridge(
+            sidecarController: controller,
+            onConnected: { connectedCount += 1 },
+            onCompleted: { completions += 1 },
+            onDisconnected: { disconnects.append($0) }
+        )
+
+        let req = FakeRequest()
+        controller.connectedDevice = NSObject()
+        controller.request = req
+        req.finished = true
+
+        // Stop before yielding (simulates user clicking Done/Discard on Mac in the same turn).
+        bridge.stopObserving()
+        await Task.yield()
+
+        #expect(connectedCount == 0)
+        #expect(completions == 0)
+        #expect(disconnects.isEmpty)
+    }
+
+    @Test("SidecarKVOBridge defers terminal callbacks past AKSidecarController._releaseRequest: to avoid re-entrant done crash")
+    func kvoBridgeAvoidsReentrantDoneCrashDuringReleaseRequest() async {
+        // Mirrors Apple's -[AKSidecarController _releaseRequest:] order:
+        // 1. removeObserver for cancelled/finished
+        // 2. [request cancel] (fires KVO synchronously while self.request is still non-nil!)
+        // 3. self.request = nil
+        // Calling controller.done() synchronously from inside step 2 would re-enter _releaseRequest:
+        // and throw NSRangeException from duplicate removeObserver.
+        final class ReentrantRequest: NSObject {
+            @objc dynamic var finished: Bool = false
+            @objc(isFinished) var isFinished: Bool { finished }
+            @objc dynamic var cancelled: Bool = false
+            @objc(isCancelled) var isCancelled: Bool { cancelled }
+            @objc dynamic var error: NSError?
+
+            func cancel() {
+                cancelled = true
+                finished = true
+            }
+        }
+
+        final class ReentrantSidecarController: NSObject {
+            private nonisolated(unsafe) static var internalKVOContext: UInt8 = 0
+            @objc dynamic var request: ReentrantRequest?
+            @objc dynamic var connectedDevice: NSObject?
+            var releaseRequestCallCount = 0
+            var doneCallCount = 0
+
+            func attach(_ req: ReentrantRequest) {
+                req.addObserver(self, forKeyPath: "cancelled", options: [.new], context: &Self.internalKVOContext)
+                req.addObserver(self, forKeyPath: "finished", options: [.new], context: &Self.internalKVOContext)
+                request = req
+            }
+
+            func releaseRequest() {
+                guard let req = request else { return }
+                releaseRequestCallCount += 1
+                // Step 1: Remove observers BEFORE cancel (exact AnnotationKit order).
+                // A re-entrant second call while request != nil will throw NSRangeException here!
+                req.removeObserver(self, forKeyPath: "cancelled", context: &Self.internalKVOContext)
+                req.removeObserver(self, forKeyPath: "finished", context: &Self.internalKVOContext)
+                // Step 2: Synchronously fire KVO while self.request is STILL non-nil.
+                req.cancel()
+                // Step 3: Clear self.request only after cancel returns.
+                request = nil
+            }
+
+            func done() {
+                doneCallCount += 1
+                if request != nil {
+                    releaseRequest()
+                }
+            }
+
+            override nonisolated func observeValue(
+                forKeyPath keyPath: String?,
+                of object: Any?,
+                change: [NSKeyValueChangeKey: Any]?,
+                context: UnsafeMutableRawPointer?
+            ) {
+                guard context == &Self.internalKVOContext else {
+                    super.observeValue(forKeyPath: keyPath, of: object, change: change, context: context)
+                    return
+                }
+            }
+        }
+
+        let controller = ReentrantSidecarController()
+        let req = ReentrantRequest()
+        controller.connectedDevice = NSObject()
+        controller.attach(req)
+
+        var completions = 0
+        var deliveredSynchronously = false
+        let bridge = SidecarKVOBridge(
+            sidecarController: controller,
+            alreadyConnected: true,
+            onCompleted: {
+                completions += 1
+                controller.done()
+            },
+            onDisconnected: { _ in
+                controller.done()
+            }
+        )
+
+        controller.releaseRequest()
+        deliveredSynchronously = (completions > 0)
+        #expect(!deliveredSynchronously)
+
+        await Task.yield()
+
+        #expect(completions == 1)
+        #expect(controller.releaseRequestCallCount == 1)
+        #expect(controller.doneCallCount == 1)
+        bridge.stopObserving()
+    }
+
     @Test("SidecarKVOBridge maps timeout and unknown errors to localized Chinese disconnect messages")
-    func kvoBridgeReportsLocalizedDisconnectMessageWhenConnectedDeviceDropsWithError() {
+    func kvoBridgeReportsLocalizedDisconnectMessageWhenConnectedDeviceDropsWithError() async {
         final class FakeRequest: NSObject {
             @objc dynamic var finished: Bool = false
             @objc(isFinished) var isFinished: Bool { finished }
@@ -291,13 +432,14 @@ struct AppleSidecarMarkupAdapterTests {
             userInfo: [NSLocalizedDescriptionKey: "The request timed out."]
         )
         controller.connectedDevice = nil
+        await Task.yield()
 
         #expect(disconnects == [SidecarKVOBridge.timeoutMessage])
         bridge.stopObserving()
     }
 
     @Test("SidecarKVOBridge fires disconnect (never completion) on unexpected drop with isFinished == false and error == nil")
-    func kvoBridgeFiresDisconnectOnUnexpectedDropWithoutFinishOrError() {
+    func kvoBridgeFiresDisconnectOnUnexpectedDropWithoutFinishOrError() async {
         final class FakeRequest: NSObject {
             @objc dynamic var finished: Bool = false
             @objc(isFinished) var isFinished: Bool { finished }
@@ -324,6 +466,7 @@ struct AppleSidecarMarkupAdapterTests {
         controller.request = req
 
         controller.connectedDevice = nil
+        await Task.yield()
 
         #expect(completions == 0)
         #expect(disconnects == [SidecarKVOBridge.unexpectedDisconnectMessage])
